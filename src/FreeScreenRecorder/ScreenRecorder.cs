@@ -1,10 +1,7 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using NAudio.Wave;
-using SharpAvi;
-using SharpAvi.Output;
 
 namespace FreeScreenRecorder;
 
@@ -19,60 +16,78 @@ public sealed class MicTestResult
     public float PeakLevel;
     public bool HasSignal => PeakLevel > 0.005f;
     public List<string> Errors = new();
-    /// <summary>Путь к temp WAV для прослушивания.</summary>
     public string? TempWavPath;
 }
 
 /// <summary>
 /// Ядро записи экрана и звука.
-/// Видео: захват GDI+ → BGR32 пиксели → MjpegEncoder → AVI (SharpAvi).
-/// Аудио: NAudio WaveInEvent → ConcurrentQueue → запись из потока видео.
-/// Параллельно пишется WAV-сайдкар для верификации аудио.
+///
+/// Архитектура (v3 — раздельная запись + склейка):
+///   Видео: GDI+ → JPEG → temp-файл (length-prefixed frames).
+///   Аудио: NAudio → WAV-файл.
+///   После остановки: склейка temp + WAV → финальный AVI (SimpleAviWriter).
+///
+/// Почему так:
+///   1. SharpAvi терял аудиоданные (WriteBlock не попадал в файл).
+///   2. Прямая запись через SimpleAviWriter давала рассинхрон
+///      (аудио в реальном времени, видеокадры — медленнее).
+///   3. Раздельная запись + постобработка гарантирует синхронизацию:
+///      каждому видеокадру соответствует точное количество аудиосэмплов.
 /// </summary>
 public sealed class ScreenRecorder : IDisposable
 {
-    private AviWriter? _writer;
-    private IAviVideoStream? _videoStream;
-    private IAviAudioStream? _audioStream;
+    // Видео: temp-файл с length-prefixed JPEG кадрами
+    private FileStream? _videoTempFs;
+    private BinaryWriter? _videoTempBw;
+    private string? _videoTempPath;
+    private int _frameCount;
+
+    // Аудио: WAV-файл
+    private WaveFileWriter? _wavWriter;
+    private readonly object _wavLock = new();
+    private string? _wavPath;
+
+    // NAudio
     private WaveInEvent? _waveIn;
+
+    // Параметры записи (для склейки)
+    private int _width, _height, _fps;
+    private int _aCh, _aRate, _aBits;
+    private string? _filePath;
+
+    // Управление
     private Thread? _recordingThread;
     private volatile bool _isRecording;
     private ManualResetEventSlim? _stopSignal;
     private DateTime _startTime;
-    private string? _filePath;
 
-    // WAV-сайдкар: пишем аудио параллельно в отдельный .wav файл
-    // для независимой верификации (AVI может не воспроизводить аудио,
-    // а WAV — гарантированный формат).
-    private WaveFileWriter? _wavSidecar;
-    private readonly object _wavLock = new();
-
-    private readonly ConcurrentQueue<byte[]> _audioQueue = new();
-
-    // Диагностика аудио
+    // Диагностика
     private int _audioCallbackCount;
-    private int _audioBlocksWritten;
     private float _audioPeakLevel;
     private string _audioStatus = "";
-    private string? _wavSidecarPath;
 
     public bool IsRecording => _isRecording;
     public TimeSpan Duration => _isRecording ? DateTime.UtcNow - _startTime : TimeSpan.Zero;
-
-    // Публичные свойства диагностики
+    public int FrameCount => _frameCount;
     public int AudioCallbackCount => _audioCallbackCount;
-    public int AudioBlocksWritten => _audioBlocksWritten;
     public float AudioPeakLevel => _audioPeakLevel;
     public string AudioStatus => _audioStatus;
-    public string? WavSidecarPath => _wavSidecarPath;
 
     public long FileSize
     {
         get
         {
-            if (_filePath == null) return 0;
-            try { return new FileInfo(_filePath).Length; }
-            catch { return 0; }
+            try
+            {
+                // Во время записи — размер temp-файла
+                if (_videoTempPath != null && File.Exists(_videoTempPath))
+                    return new FileInfo(_videoTempPath).Length;
+                // После склейки — размер финального AVI
+                if (_filePath != null && File.Exists(_filePath))
+                    return new FileInfo(_filePath).Length;
+            }
+            catch { }
+            return 0;
         }
     }
 
@@ -114,61 +129,10 @@ public sealed class ScreenRecorder : IDisposable
 
     #endregion
 
-    public void StartRecording(string filePath, int fps, int quality, Rectangle captureArea, int micDeviceIndex)
-    {
-        if (_isRecording) return;
-
-        int width = captureArea.Width - (captureArea.Width % 2);
-        int height = captureArea.Height - (captureArea.Height % 2);
-
-        _filePath = filePath;
-
-        // Сброс диагностики
-        _audioCallbackCount = 0;
-        _audioBlocksWritten = 0;
-        _audioPeakLevel = 0;
-        _audioStatus = "";
-        _wavSidecarPath = null;
-
-        // Очистка очереди от предыдущих записей
-        while (_audioQueue.TryDequeue(out _)) { }
-
-        _writer = new AviWriter(filePath)
-        {
-            FramesPerSecond = fps,
-            EmitIndex1 = true
-        };
-
-        var encoder = new MjpegEncoder(width, height, quality);
-        _videoStream = _writer.AddEncodingVideoStream(encoder, true, width, height);
-
-        _stopSignal = new ManualResetEventSlim(false);
-        _startTime = DateTime.UtcNow;
-
-        // КРИТИЧНО: _isRecording = true ДО старта микрофона,
-        // иначе OnAudioData отбросит первые буферы.
-        _isRecording = true;
-
-        // Аудио: прямой старт без probe.
-        if (micDeviceIndex >= 0)
-        {
-            StartAudioCapture(micDeviceIndex);
-        }
-
-        _recordingThread = new Thread(() => RecordLoop(captureArea, width, height, fps))
-        {
-            IsBackground = true,
-            Priority = ThreadPriority.AboveNormal,
-            Name = "ScreenRecorderThread"
-        };
-        _recordingThread.Start();
-    }
-
     /// <summary>
-    /// Прямой старт аудиозахвата — без probe.
-    /// Создаём WaveInEvent, StartRecording, AddAudioStream + WAV-сайдкар.
+    /// Проверяет формат аудио (запуск/остановка WaveInEvent).
     /// </summary>
-    private void StartAudioCapture(int deviceIndex)
+    private WaveFormat? ProbeAudioFormat(int deviceIndex)
     {
         WaveFormat[] candidates =
         [
@@ -188,64 +152,130 @@ public sealed class ScreenRecorder : IDisposable
                 {
                     DeviceNumber = deviceIndex,
                     WaveFormat = fmt,
-                    BufferMilliseconds = 100,
-                    NumberOfBuffers = 8
+                    BufferMilliseconds = 50,
+                    NumberOfBuffers = 3
                 };
-                wi.DataAvailable += OnAudioData;
-                wi.RecordingStopped += OnRecordingStopped;
-
                 wi.StartRecording();
-
-                _waveIn = wi;
-                _audioStream = _writer!.AddAudioStream(
-                    fmt.Channels, fmt.SampleRate, fmt.BitsPerSample);
-
-                // WAV-сайдкар: независимая копия аудио для верификации.
-                // Если AVI не содержит звука — WAV покажет, что данные были.
-                _wavSidecarPath = Path.ChangeExtension(_filePath!, ".wav");
-                try
-                {
-                    _wavSidecar = new WaveFileWriter(_wavSidecarPath, fmt);
-                }
-                catch
-                {
-                    _wavSidecar = null;
-                }
-
-                _audioStatus = $"OK: {fmt.SampleRate} Hz, {fmt.Channels}ch, {fmt.BitsPerSample}bit";
-                return;
+                Thread.Sleep(30);
+                wi.StopRecording();
+                wi.Dispose();
+                return fmt;
             }
-            catch (Exception ex)
+            catch
             {
-                _audioStatus = ex.Message;
                 wi?.Dispose();
             }
         }
 
-        _audioStatus = Strings.IsEnglish
-            ? "No supported audio format"
-            : "Нет поддерживаемого формата";
+        return null;
+    }
+
+    public void StartRecording(string filePath, int fps, int quality, Rectangle captureArea, int micDeviceIndex)
+    {
+        if (_isRecording) return;
+
+        _width = captureArea.Width - (captureArea.Width % 2);
+        _height = captureArea.Height - (captureArea.Height % 2);
+        _fps = fps;
+        _filePath = filePath;
+        _frameCount = 0;
+
+        // Сброс диагностики
+        _audioCallbackCount = 0;
+        _audioPeakLevel = 0;
+        _audioStatus = "";
+
+        // Temp-файл для видеокадров (length-prefixed JPEG)
+        _videoTempPath = filePath + ".tmp";
+        _videoTempFs = new FileStream(_videoTempPath, FileMode.Create, FileAccess.Write,
+            FileShare.None, 65536);
+        _videoTempBw = new BinaryWriter(_videoTempFs);
+
+        // Аудио: проба формата → WAV
+        WaveFormat? audioFmt = null;
+        if (micDeviceIndex >= 0)
+        {
+            audioFmt = ProbeAudioFormat(micDeviceIndex);
+            if (audioFmt != null)
+            {
+                _aCh = audioFmt.Channels;
+                _aRate = audioFmt.SampleRate;
+                _aBits = audioFmt.BitsPerSample;
+                _wavPath = Path.ChangeExtension(filePath, ".wav");
+                try { _wavWriter = new WaveFileWriter(_wavPath, audioFmt); }
+                catch { _wavWriter = null; _wavPath = null; }
+            }
+            else
+            {
+                _audioStatus = Strings.IsEnglish
+                    ? "No supported audio format"
+                    : "Нет поддерживаемого формата";
+            }
+        }
+
+        _stopSignal = new ManualResetEventSlim(false);
+        _startTime = DateTime.UtcNow;
+        _isRecording = true;
+
+        // Запуск захвата аудио
+        if (audioFmt != null && micDeviceIndex >= 0)
+            StartAudioCapture(micDeviceIndex, audioFmt);
+
+        _recordingThread = new Thread(() => RecordLoop(captureArea, _width, _height, fps, quality))
+        {
+            IsBackground = true,
+            Priority = ThreadPriority.AboveNormal,
+            Name = "ScreenRecorderThread"
+        };
+        _recordingThread.Start();
+    }
+
+    private void StartAudioCapture(int deviceIndex, WaveFormat fmt)
+    {
+        try
+        {
+            var wi = new WaveInEvent
+            {
+                DeviceNumber = deviceIndex,
+                WaveFormat = fmt,
+                BufferMilliseconds = 100,
+                NumberOfBuffers = 8
+            };
+            wi.DataAvailable += OnAudioData;
+            wi.RecordingStopped += OnRecordingStopped;
+            wi.StartRecording();
+            _waveIn = wi;
+            _audioStatus = $"OK: {fmt.SampleRate} Hz, {fmt.Channels}ch, {fmt.BitsPerSample}bit";
+        }
+        catch (Exception ex)
+        {
+            _audioStatus = $"Start error: {ex.Message}";
+        }
     }
 
     private void OnRecordingStopped(object? sender, StoppedEventArgs e)
     {
         if (e.Exception != null)
-        {
             _audioStatus = $"Audio error: {e.Exception.Message}";
-        }
     }
 
     /// <summary>
-    /// Цикл захвата. Кадры: Bitmap 32bpp → LockBits → raw BGR32 → encoding stream.
-    /// Аудио из ConcurrentQueue пишется здесь же, без конкуренции за lock SharpAvi.
+    /// Цикл захвата экрана.
+    /// Кадры пишутся в temp-файл как [4 байта длина][JPEG данные].
     /// </summary>
-    private void RecordLoop(Rectangle captureArea, int width, int height, int fps)
+    private void RecordLoop(Rectangle captureArea, int width, int height, int fps, int quality)
     {
         var frameInterval = TimeSpan.FromMilliseconds(1000.0 / fps);
         var sw = new Stopwatch();
 
-        using var bitmap = new Bitmap(width, height, PixelFormat.Format32bppArgb);
-        var frameBuffer = new byte[width * height * 4];
+        var jpegCodec = ImageCodecInfo.GetImageEncoders()
+            .First(c => c.FormatID == ImageFormat.Jpeg.Guid);
+        var jpegParams = new EncoderParameters(1);
+        jpegParams.Param[0] = new EncoderParameter(
+            System.Drawing.Imaging.Encoder.Quality, (long)quality);
+
+        using var bitmap = new Bitmap(width, height, PixelFormat.Format24bppRgb);
+        using var ms = new MemoryStream(width * height);
 
         while (!_stopSignal!.IsSet)
         {
@@ -264,21 +294,18 @@ public sealed class ScreenRecorder : IDisposable
                     DrawCursorOnGraphics(g, captureArea.Left, captureArea.Top);
                 }
 
-                var bits = bitmap.LockBits(
-                    new Rectangle(0, 0, width, height),
-                    ImageLockMode.ReadOnly,
-                    PixelFormat.Format32bppArgb);
-                Marshal.Copy(bits.Scan0, frameBuffer, 0, frameBuffer.Length);
-                bitmap.UnlockBits(bits);
+                ms.SetLength(0);
+                bitmap.Save(ms, jpegCodec, jpegParams);
 
-                _videoStream!.WriteFrame(true, frameBuffer, 0, frameBuffer.Length);
+                int len = (int)ms.Length;
+                _videoTempBw!.Write(len);
+                _videoTempBw.Write(ms.GetBuffer(), 0, len);
+                _frameCount++;
             }
             catch
             {
                 // Пропуск кадра (UAC, lock screen и т.д.)
             }
-
-            FlushAudioQueue();
 
             var elapsed = sw.Elapsed;
             if (elapsed < frameInterval)
@@ -289,21 +316,7 @@ public sealed class ScreenRecorder : IDisposable
             }
         }
 
-        FlushAudioQueue();
-    }
-
-    private void FlushAudioQueue()
-    {
-        if (_audioStream == null) return;
-        while (_audioQueue.TryDequeue(out var data))
-        {
-            try
-            {
-                _audioStream.WriteBlock(data, 0, data.Length);
-                Interlocked.Increment(ref _audioBlocksWritten);
-            }
-            catch { /* пропуск блока */ }
-        }
+        jpegParams.Dispose();
     }
 
     private void DrawCursorOnGraphics(Graphics g, int offsetX, int offsetY)
@@ -328,73 +341,178 @@ public sealed class ScreenRecorder : IDisposable
         finally { g.ReleaseHdc(hdc); }
     }
 
-    /// <summary>
-    /// Callback NAudio. Копирует данные в очередь + пишет в WAV-сайдкар.
-    /// </summary>
     private void OnAudioData(object? sender, WaveInEventArgs e)
     {
         if (!_isRecording || e.BytesRecorded == 0) return;
         try
         {
-            var copy = new byte[e.BytesRecorded];
-            Buffer.BlockCopy(e.Buffer, 0, copy, 0, e.BytesRecorded);
-            _audioQueue.Enqueue(copy);
+            // Пишем напрямую в WAV (потокобезопасно)
+            lock (_wavLock)
+            {
+                _wavWriter?.Write(e.Buffer, 0, e.BytesRecorded);
+            }
 
             Interlocked.Increment(ref _audioCallbackCount);
 
-            // WAV-сайдкар (потокобезопасно)
-            lock (_wavLock)
-            {
-                _wavSidecar?.Write(e.Buffer, 0, e.BytesRecorded);
-            }
-
-            // Пиковый уровень (16-bit PCM samples)
             for (int i = 0; i < e.BytesRecorded - 1; i += 2)
             {
                 float level = Math.Abs(BitConverter.ToInt16(e.Buffer, i)) / 32768f;
                 if (level > _audioPeakLevel) _audioPeakLevel = level;
             }
         }
-        catch { /* не ронять поток NAudio */ }
+        catch { }
     }
 
+    /// <summary>
+    /// Останавливает запись. После вызова нужно вызвать MergeToAvi().
+    /// </summary>
     public void StopRecording()
     {
         if (!_isRecording) return;
 
-        // ИСПРАВЛЕНИЕ: сначала останавливаем микрофон, ПОТОМ сбрасываем флаг.
-        // Иначе OnAudioData отбросит последние буферы от waveInReset.
+        // Сначала останавливаем микрофон
         try { _waveIn?.StopRecording(); } catch { }
-
-        // Даём NAudio время обработать финальные буферы
         Thread.Sleep(200);
 
         _isRecording = false;
         _stopSignal?.Set();
         _recordingThread?.Join(5000);
 
-        // Закрываем WAV-сайдкар
+        // Закрываем WAV
         lock (_wavLock)
         {
-            _wavSidecar?.Close();
-            _wavSidecar = null;
+            _wavWriter?.Close();
+            _wavWriter = null;
         }
 
         _waveIn?.Dispose();
         _waveIn = null;
 
-        _writer?.Close();
-        _writer = null;
+        // Закрываем temp видео
+        _videoTempBw?.Close();
+        _videoTempBw = null;
+        _videoTempFs = null;
 
         _stopSignal?.Dispose();
         _stopSignal = null;
     }
 
-    public void Dispose() => StopRecording();
+    /// <summary>
+    /// Склеивает temp-видео + WAV-аудио → финальный AVI.
+    /// Вызывать ПОСЛЕ StopRecording(). Можно из фонового потока.
+    /// Возвращает true при успехе.
+    /// </summary>
+    public bool MergeToAvi()
+    {
+        if (_videoTempPath == null || !File.Exists(_videoTempPath))
+        {
+            _audioStatus = "Merge: temp video not found";
+            return false;
+        }
+
+        bool hasAudio = _wavPath != null && File.Exists(_wavPath)
+            && new FileInfo(_wavPath).Length > 44; // > WAV header only
+
+        bool success = false;
+        WaveFileReader? wavReader = null;
+
+        try
+        {
+            using var writer = hasAudio
+                ? new SimpleAviWriter(_filePath!, _width, _height, _fps, _aCh, _aRate, _aBits)
+                : new SimpleAviWriter(_filePath!, _width, _height, _fps);
+
+            // Открываем temp видео
+            using var videoFs = new FileStream(_videoTempPath, FileMode.Open, FileAccess.Read,
+                FileShare.Read, 65536);
+            using var videoBr = new BinaryReader(videoFs);
+
+            // Открываем WAV (вне using, чтобы гарантировать Dispose в finally)
+            byte[]? audioChunk = null;
+            int audioBytesPerFrame = 0;
+
+            if (hasAudio)
+            {
+                wavReader = new WaveFileReader(_wavPath!);
+                int blockAlign = wavReader.WaveFormat.BlockAlign;
+                audioBytesPerFrame = wavReader.WaveFormat.AverageBytesPerSecond / _fps;
+                // Выравнивание по BlockAlign
+                audioBytesPerFrame -= audioBytesPerFrame % blockAlign;
+                if (audioBytesPerFrame < blockAlign) audioBytesPerFrame = blockAlign;
+                audioChunk = new byte[audioBytesPerFrame];
+            }
+
+            int mergedFrames = 0;
+            int mergedAudioChunks = 0;
+
+            // Читаем кадры и пишем interleaved AVI
+            while (videoFs.Position < videoFs.Length - 4)
+            {
+                int frameSize = videoBr.ReadInt32();
+                if (frameSize <= 0 || frameSize > 50_000_000) break;
+
+                byte[] frameData = videoBr.ReadBytes(frameSize);
+                if (frameData.Length < frameSize) break;
+
+                writer.WriteVideoFrame(frameData, 0, frameData.Length);
+                mergedFrames++;
+
+                // Аудиочанк, пропорциональный одному видеокадру
+                if (wavReader != null && audioChunk != null)
+                {
+                    int audioRead = wavReader.Read(audioChunk, 0, audioBytesPerFrame);
+                    if (audioRead > 0)
+                    {
+                        writer.WriteAudioBlock(audioChunk, 0, audioRead);
+                        mergedAudioChunks++;
+                    }
+                }
+            }
+
+            writer.Close();
+            success = true;
+
+            _audioStatus = hasAudio
+                ? $"Merged: {mergedFrames}f + {mergedAudioChunks}a"
+                : $"Merged: {mergedFrames}f (no audio)";
+        }
+        catch (Exception ex)
+        {
+            _audioStatus = $"Merge error: {ex.Message}";
+        }
+        finally
+        {
+            // Гарантированно закрываем WAV reader
+            wavReader?.Dispose();
+        }
+
+        // Удаляем temp файлы только при успехе
+        if (success)
+        {
+            try { File.Delete(_videoTempPath); } catch { }
+            if (hasAudio)
+            {
+                try { File.Delete(_wavPath!); } catch { }
+            }
+        }
+
+        return success;
+    }
+
+    public void Dispose()
+    {
+        if (_isRecording)
+            StopRecording();
+
+        // Очистка temp файлов при аварийном завершении
+        if (_videoTempPath != null)
+            try { File.Delete(_videoTempPath); } catch { }
+        if (_wavPath != null)
+            try { File.Delete(_wavPath); } catch { }
+    }
 
     /// <summary>
-    /// Тестирование микрофона: записывает ~2 сек, сохраняет WAV
-    /// для прослушивания. Пользователь может послушать себя.
+    /// Тестирование микрофона с записью WAV для прослушивания.
     /// </summary>
     public static MicTestResult TestMicrophone(int deviceIndex)
     {
@@ -442,7 +560,7 @@ public sealed class ScreenRecorder : IDisposable
                 };
 
                 wi.StartRecording();
-                Thread.Sleep(2500); // 2.5 сек — чтобы пользователь успел что-то сказать
+                Thread.Sleep(2500);
                 wi.StopRecording();
 
                 wavWriter.Flush();

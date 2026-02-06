@@ -253,7 +253,7 @@ public partial class MainForm : Form
         }
     }
 
-    private void StopRecording()
+    private async void StopRecording()
     {
         try
         {
@@ -261,17 +261,28 @@ public partial class MainForm : Form
 
             // Сохраняем диагностику ДО остановки
             string audioStatus = _recorder?.AudioStatus ?? "";
-            int audioBlocks = _recorder?.AudioBlocksWritten ?? 0;
             int audioCallbacks = _recorder?.AudioCallbackCount ?? 0;
             float audioPeak = _recorder?.AudioPeakLevel ?? 0;
+            int frames = _recorder?.FrameCount ?? 0;
 
             _recorder?.StopRecording();
 
             btnRecord.Text = Strings.StartRecording;
             btnRecord.BackColor = Color.FromArgb(40, 167, 69);
+            btnRecord.Enabled = false; // блокируем на время склейки
+
+            // Склейка видео + аудио → финальный AVI
+            lblStatus.Text = Strings.IsEnglish
+                ? $"Processing {frames} frames..."
+                : $"Обработка {frames} кадров...";
+            lblStatus.ForeColor = Color.FromArgb(0, 120, 215);
+
+            var recorder = _recorder;
+            await Task.Run(() => recorder?.MergeToAvi());
+
             SetControlsEnabled(true);
 
-            // Формируем статус с аудиодиагностикой
+            // Формируем статус
             var sb = new StringBuilder();
             if (_currentFile != null && File.Exists(_currentFile))
             {
@@ -283,24 +294,16 @@ public partial class MainForm : Form
                 sb.Append(Strings.RecordingFinished);
             }
 
-            // Аудио-диагностика в статусе
+            // Аудио-диагностика
             if (audioStatus != "")
             {
-                if (audioBlocks > 0)
-                    sb.Append($" | \uD83C\uDFA4 {audioBlocks} {Strings.AudioBlocks}, peak={audioPeak:P0}");
-                else if (audioCallbacks == 0)
-                    sb.Append($" | \uD83C\uDFA4 {Strings.NoAudio}: {audioStatus}");
+                if (audioCallbacks > 0)
+                    sb.Append($" | \uD83C\uDFA4 {audioCallbacks} cb, peak={audioPeak:P0}");
                 else
-                    sb.Append($" | \uD83C\uDFA4 cb={audioCallbacks} wr={audioBlocks} peak={audioPeak:P0}");
+                    sb.Append($" | \uD83C\uDFA4 {Strings.NoAudio}: {audioStatus}");
             }
 
-            // WAV-сайдкар
-            string? wavPath = _recorder?.WavSidecarPath;
-            if (wavPath != null && File.Exists(wavPath))
-            {
-                var wavFi = new FileInfo(wavPath);
-                sb.Append($" + WAV {Strings.FormatSize(wavFi.Length)}");
-            }
+            sb.Append($" | {frames} {(Strings.IsEnglish ? "frames" : "кадров")}");
 
             lblStatus.Text = sb.ToString();
             lblStatus.ForeColor = Color.FromArgb(40, 167, 69);
@@ -523,8 +526,8 @@ public partial class MainForm : Form
             if (_recorder.AudioStatus != "")
             {
                 statusText += $" | \uD83C\uDFA4 {_recorder.AudioStatus}";
-                if (_recorder.AudioBlocksWritten > 0)
-                    statusText += $", {_recorder.AudioBlocksWritten} bl";
+                if (_recorder.AudioCallbackCount > 0)
+                    statusText += $", {_recorder.AudioCallbackCount} cb";
             }
             lblStatus.Text = statusText;
         }
