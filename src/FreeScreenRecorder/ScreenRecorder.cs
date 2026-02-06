@@ -19,12 +19,15 @@ public sealed class MicTestResult
     public float PeakLevel;
     public bool HasSignal => PeakLevel > 0.005f;
     public List<string> Errors = new();
+    /// <summary>Путь к temp WAV для прослушивания.</summary>
+    public string? TempWavPath;
 }
 
 /// <summary>
 /// Ядро записи экрана и звука.
 /// Видео: захват GDI+ → BGR32 пиксели → MjpegEncoder → AVI (SharpAvi).
 /// Аудио: NAudio WaveInEvent → ConcurrentQueue → запись из потока видео.
+/// Параллельно пишется WAV-сайдкар для верификации аудио.
 /// </summary>
 public sealed class ScreenRecorder : IDisposable
 {
@@ -38,6 +41,12 @@ public sealed class ScreenRecorder : IDisposable
     private DateTime _startTime;
     private string? _filePath;
 
+    // WAV-сайдкар: пишем аудио параллельно в отдельный .wav файл
+    // для независимой верификации (AVI может не воспроизводить аудио,
+    // а WAV — гарантированный формат).
+    private WaveFileWriter? _wavSidecar;
+    private readonly object _wavLock = new();
+
     private readonly ConcurrentQueue<byte[]> _audioQueue = new();
 
     // Диагностика аудио
@@ -45,6 +54,7 @@ public sealed class ScreenRecorder : IDisposable
     private int _audioBlocksWritten;
     private float _audioPeakLevel;
     private string _audioStatus = "";
+    private string? _wavSidecarPath;
 
     public bool IsRecording => _isRecording;
     public TimeSpan Duration => _isRecording ? DateTime.UtcNow - _startTime : TimeSpan.Zero;
@@ -54,6 +64,7 @@ public sealed class ScreenRecorder : IDisposable
     public int AudioBlocksWritten => _audioBlocksWritten;
     public float AudioPeakLevel => _audioPeakLevel;
     public string AudioStatus => _audioStatus;
+    public string? WavSidecarPath => _wavSidecarPath;
 
     public long FileSize
     {
@@ -117,6 +128,10 @@ public sealed class ScreenRecorder : IDisposable
         _audioBlocksWritten = 0;
         _audioPeakLevel = 0;
         _audioStatus = "";
+        _wavSidecarPath = null;
+
+        // Очистка очереди от предыдущих записей
+        while (_audioQueue.TryDequeue(out _)) { }
 
         _writer = new AviWriter(filePath)
         {
@@ -135,8 +150,6 @@ public sealed class ScreenRecorder : IDisposable
         _isRecording = true;
 
         // Аудио: прямой старт без probe.
-        // Probe (StartRecording+StopRecording на временном экземпляре) вызывал
-        // конфликт драйверов — устройство не успевало освободиться.
         if (micDeviceIndex >= 0)
         {
             StartAudioCapture(micDeviceIndex);
@@ -149,14 +162,11 @@ public sealed class ScreenRecorder : IDisposable
             Name = "ScreenRecorderThread"
         };
         _recordingThread.Start();
-        // _waveIn.StartRecording() уже вызван внутри StartAudioCapture
     }
 
     /// <summary>
     /// Прямой старт аудиозахвата — без probe.
-    /// Перебираем форматы, создаём WaveInEvent, вызываем StartRecording.
-    /// Если формат не поддерживается, StartRecording бросит исключение —
-    /// ловим и пробуем следующий.
+    /// Создаём WaveInEvent, StartRecording, AddAudioStream + WAV-сайдкар.
     /// </summary>
     private void StartAudioCapture(int deviceIndex)
     {
@@ -184,13 +194,23 @@ public sealed class ScreenRecorder : IDisposable
                 wi.DataAvailable += OnAudioData;
                 wi.RecordingStopped += OnRecordingStopped;
 
-                // Реальная валидация формата — waveInOpen внутри
                 wi.StartRecording();
 
-                // Формат поддерживается, устройство открыто и пишет.
                 _waveIn = wi;
                 _audioStream = _writer!.AddAudioStream(
                     fmt.Channels, fmt.SampleRate, fmt.BitsPerSample);
+
+                // WAV-сайдкар: независимая копия аудио для верификации.
+                // Если AVI не содержит звука — WAV покажет, что данные были.
+                _wavSidecarPath = Path.ChangeExtension(_filePath!, ".wav");
+                try
+                {
+                    _wavSidecar = new WaveFileWriter(_wavSidecarPath, fmt);
+                }
+                catch
+                {
+                    _wavSidecar = null;
+                }
 
                 _audioStatus = $"OK: {fmt.SampleRate} Hz, {fmt.Channels}ch, {fmt.BitsPerSample}bit";
                 return;
@@ -207,9 +227,6 @@ public sealed class ScreenRecorder : IDisposable
             : "Нет поддерживаемого формата";
     }
 
-    /// <summary>
-    /// NAudio сообщает о фатальной ошибке аудио.
-    /// </summary>
     private void OnRecordingStopped(object? sender, StoppedEventArgs e)
     {
         if (e.Exception != null)
@@ -312,7 +329,7 @@ public sealed class ScreenRecorder : IDisposable
     }
 
     /// <summary>
-    /// Callback NAudio. Копирует данные в очередь, считает callback'и и пиковый уровень.
+    /// Callback NAudio. Копирует данные в очередь + пишет в WAV-сайдкар.
     /// </summary>
     private void OnAudioData(object? sender, WaveInEventArgs e)
     {
@@ -324,6 +341,12 @@ public sealed class ScreenRecorder : IDisposable
             _audioQueue.Enqueue(copy);
 
             Interlocked.Increment(ref _audioCallbackCount);
+
+            // WAV-сайдкар (потокобезопасно)
+            lock (_wavLock)
+            {
+                _wavSidecar?.Write(e.Buffer, 0, e.BytesRecorded);
+            }
 
             // Пиковый уровень (16-bit PCM samples)
             for (int i = 0; i < e.BytesRecorded - 1; i += 2)
@@ -338,11 +361,24 @@ public sealed class ScreenRecorder : IDisposable
     public void StopRecording()
     {
         if (!_isRecording) return;
-        _isRecording = false;
 
-        _waveIn?.StopRecording();
+        // ИСПРАВЛЕНИЕ: сначала останавливаем микрофон, ПОТОМ сбрасываем флаг.
+        // Иначе OnAudioData отбросит последние буферы от waveInReset.
+        try { _waveIn?.StopRecording(); } catch { }
+
+        // Даём NAudio время обработать финальные буферы
+        Thread.Sleep(200);
+
+        _isRecording = false;
         _stopSignal?.Set();
         _recordingThread?.Join(5000);
+
+        // Закрываем WAV-сайдкар
+        lock (_wavLock)
+        {
+            _wavSidecar?.Close();
+            _wavSidecar = null;
+        }
 
         _waveIn?.Dispose();
         _waveIn = null;
@@ -357,8 +393,8 @@ public sealed class ScreenRecorder : IDisposable
     public void Dispose() => StopRecording();
 
     /// <summary>
-    /// Тестирование микрофона: открывает устройство, записывает ~1.5 сек,
-    /// проверяет наличие данных и уровень сигнала.
+    /// Тестирование микрофона: записывает ~2 сек, сохраняет WAV
+    /// для прослушивания. Пользователь может послушать себя.
     /// </summary>
     public static MicTestResult TestMicrophone(int deviceIndex)
     {
@@ -380,6 +416,11 @@ public sealed class ScreenRecorder : IDisposable
                 int totalBytes = 0;
                 float maxLevel = 0;
 
+                string tempWav = Path.Combine(Path.GetTempPath(),
+                    $"mic_test_{Guid.NewGuid():N}.wav");
+
+                using var wavWriter = new WaveFileWriter(tempWav, fmt);
+
                 using var wi = new WaveInEvent
                 {
                     DeviceNumber = deviceIndex,
@@ -391,6 +432,8 @@ public sealed class ScreenRecorder : IDisposable
                 wi.DataAvailable += (_, e) =>
                 {
                     totalBytes += e.BytesRecorded;
+                    wavWriter.Write(e.Buffer, 0, e.BytesRecorded);
+
                     for (int i = 0; i < e.BytesRecorded - 1; i += 2)
                     {
                         float level = Math.Abs(BitConverter.ToInt16(e.Buffer, i)) / 32768f;
@@ -399,14 +442,18 @@ public sealed class ScreenRecorder : IDisposable
                 };
 
                 wi.StartRecording();
-                Thread.Sleep(1500);
+                Thread.Sleep(2500); // 2.5 сек — чтобы пользователь успел что-то сказать
                 wi.StopRecording();
+
+                wavWriter.Flush();
+                wavWriter.Close();
 
                 result.Success = true;
                 result.Format = $"{fmt.SampleRate} Hz, {fmt.BitsPerSample} bit, " +
                     (fmt.Channels == 1 ? "mono" : "stereo");
                 result.BytesRecorded = totalBytes;
                 result.PeakLevel = maxLevel;
+                result.TempWavPath = tempWav;
                 return result;
             }
             catch (Exception ex)

@@ -88,6 +88,11 @@ public static class Strings
         ? "No microphone selected."
         : "Микрофон не выбран.";
 
+    // Mic playback
+    public static string MicPlaybackPrompt => IsEnglish
+        ? "Play back the recording to hear yourself?\n(Click Yes to listen)"
+        : "Воспроизвести запись, чтобы услышать себя?\n(Нажмите Да для прослушивания)";
+
     // Audio status during recording
     public static string AudioBlocks => IsEnglish ? "audio blocks" : "аудиоблоков";
     public static string NoAudio => IsEnglish ? "no audio" : "без звука";

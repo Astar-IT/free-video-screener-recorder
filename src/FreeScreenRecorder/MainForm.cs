@@ -287,11 +287,19 @@ public partial class MainForm : Form
             if (audioStatus != "")
             {
                 if (audioBlocks > 0)
-                    sb.Append($" | \uD83C\uDFA4 {audioBlocks} {Strings.AudioBlocks}");
+                    sb.Append($" | \uD83C\uDFA4 {audioBlocks} {Strings.AudioBlocks}, peak={audioPeak:P0}");
                 else if (audioCallbacks == 0)
                     sb.Append($" | \uD83C\uDFA4 {Strings.NoAudio}: {audioStatus}");
                 else
                     sb.Append($" | \uD83C\uDFA4 cb={audioCallbacks} wr={audioBlocks} peak={audioPeak:P0}");
+            }
+
+            // WAV-сайдкар
+            string? wavPath = _recorder?.WavSidecarPath;
+            if (wavPath != null && File.Exists(wavPath))
+            {
+                var wavFi = new FileInfo(wavPath);
+                sb.Append($" + WAV {Strings.FormatSize(wavFi.Length)}");
             }
 
             lblStatus.Text = sb.ToString();
@@ -395,7 +403,8 @@ public partial class MainForm : Form
     }
 
     /// <summary>
-    /// Тест микрофона: записывает 1.5 сек, показывает результат.
+    /// Тест микрофона: записывает ~2.5 сек, показывает результат,
+    /// предлагает прослушать запись.
     /// </summary>
     private async void btnTestMic_Click(object? sender, EventArgs e)
     {
@@ -408,12 +417,18 @@ public partial class MainForm : Form
 
         btnTestMic.Enabled = false;
         btnTestMic.Text = Strings.Testing;
-        int deviceIndex = cmbMicrophone.SelectedIndex;
+        lblStatus.Text = Strings.IsEnglish
+            ? "Recording mic test... Speak now!"
+            : "Запись теста микрофона... Говорите!";
+        lblStatus.ForeColor = Color.FromArgb(220, 53, 69);
 
+        int deviceIndex = cmbMicrophone.SelectedIndex;
         var result = await Task.Run(() => ScreenRecorder.TestMicrophone(deviceIndex));
 
         btnTestMic.Enabled = true;
         btnTestMic.Text = Strings.TestMic;
+        lblStatus.Text = Strings.Ready;
+        lblStatus.ForeColor = Color.Gray;
 
         var sb = new StringBuilder();
         if (result.Success)
@@ -427,6 +442,9 @@ public partial class MainForm : Form
                 sb.AppendLine($"\u2713 {Strings.MicWorking}");
             else
                 sb.AppendLine($"\u26A0 {Strings.MicNoSignal}");
+
+            sb.AppendLine();
+            sb.AppendLine(Strings.MicPlaybackPrompt);
         }
         else
         {
@@ -435,9 +453,43 @@ public partial class MainForm : Form
                 sb.AppendLine($"  - {err}");
         }
 
-        MessageBox.Show(sb.ToString(), Strings.MicTestTitle,
-            MessageBoxButtons.OK,
-            result.Success && result.HasSignal ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+        // Показываем результат; если тест успешен — предлагаем прослушать
+        if (result.Success && result.TempWavPath != null && File.Exists(result.TempWavPath))
+        {
+            var answer = MessageBox.Show(sb.ToString(), Strings.MicTestTitle,
+                MessageBoxButtons.YesNo,
+                result.HasSignal ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+
+            if (answer == DialogResult.Yes)
+            {
+                try
+                {
+                    lblStatus.Text = Strings.IsEnglish ? "Playing back..." : "Воспроизведение...";
+                    lblStatus.ForeColor = Color.FromArgb(0, 120, 215);
+
+                    using var player = new System.Media.SoundPlayer(result.TempWavPath);
+                    player.PlaySync();
+
+                    lblStatus.Text = Strings.Ready;
+                    lblStatus.ForeColor = Color.Gray;
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(
+                        (Strings.IsEnglish ? "Playback error: " : "Ошибка воспроизведения: ") + ex.Message,
+                        Strings.Error, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                }
+            }
+
+            // Удаляем temp файл
+            try { File.Delete(result.TempWavPath); } catch { }
+        }
+        else
+        {
+            MessageBox.Show(sb.ToString(), Strings.MicTestTitle,
+                MessageBoxButtons.OK,
+                result.Success ? MessageBoxIcon.Warning : MessageBoxIcon.Error);
+        }
     }
 
     /// <summary>
