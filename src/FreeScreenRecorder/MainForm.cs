@@ -1,0 +1,393 @@
+using System.Runtime.InteropServices;
+using NAudio.Wave;
+
+namespace FreeScreenRecorder;
+
+public partial class MainForm : Form
+{
+    private ScreenRecorder? _recorder;
+    private string _outputFolder = string.Empty;
+    private string? _currentFile;
+    private Rectangle _customRegion = Rectangle.Empty;
+
+    #region Win32 Hotkey
+
+    [DllImport("user32.dll")]
+    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
+
+    [DllImport("user32.dll")]
+    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    private const int HOTKEY_ID = 9001;
+    private const uint VK_F9 = 0x78;
+    private const int WM_HOTKEY = 0x0312;
+
+    #endregion
+
+    public MainForm()
+    {
+        InitializeComponent();
+        PopulateControls();
+        ApplyLocalization();
+    }
+
+    #region Initialization
+
+    private void PopulateControls()
+    {
+        // Язык
+        cmbLanguage.Items.AddRange(new object[] { "RU", "EN" });
+        cmbLanguage.SelectedIndex = 0;
+
+        // FPS
+        cmbFps.Items.AddRange(new object[] { "10", "15", "20", "24", "30" });
+        cmbFps.SelectedIndex = 2; // 20
+
+        // Качество
+        trkQuality.Value = 70;
+        lblQualityValue.Text = "70";
+
+        // Микрофоны
+        for (int i = 0; i < WaveInEvent.DeviceCount; i++)
+        {
+            var caps = WaveInEvent.GetCapabilities(i);
+            cmbMicrophone.Items.Add(caps.ProductName);
+        }
+        if (cmbMicrophone.Items.Count > 0)
+            cmbMicrophone.SelectedIndex = 0;
+
+        // Папка
+        _outputFolder = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
+            "ScreenRecordings");
+        txtOutputFolder.Text = _outputFolder;
+    }
+
+    /// <summary>
+    /// Применяет текущую локализацию ко всем элементам интерфейса.
+    /// </summary>
+    private void ApplyLocalization()
+    {
+        Text = Strings.FormTitle;
+        lblMonitor.Text = Strings.Monitor;
+        lblMode.Text = Strings.Mode;
+
+        // Режим записи
+        int modeIdx = Math.Max(0, cmbMode.SelectedIndex);
+        cmbMode.Items.Clear();
+        cmbMode.Items.Add(Strings.FullScreen);
+        cmbMode.Items.Add(Strings.ScreenRegion);
+        cmbMode.SelectedIndex = modeIdx;
+
+        btnSelectRegion.Text = Strings.SelectRegion;
+        UpdateRegionInfoLabel();
+
+        lblFps.Text = Strings.Fps;
+        lblQuality.Text = Strings.Quality;
+        chkMicrophone.Text = Strings.RecordMicrophone;
+        lblMic.Text = Strings.Microphone;
+        lblFolder.Text = Strings.Folder;
+
+        if (_recorder is { IsRecording: true })
+            btnRecord.Text = Strings.StopRecording;
+        else
+            btnRecord.Text = Strings.StartRecording;
+
+        if (_recorder is not { IsRecording: true })
+            lblStatus.Text = Strings.Ready;
+
+        RefreshMonitorList();
+    }
+
+    /// <summary>
+    /// Обновляет список мониторов, включая опцию «Все мониторы».
+    /// </summary>
+    private void RefreshMonitorList()
+    {
+        int selectedIdx = cmbMonitor.SelectedIndex;
+        cmbMonitor.Items.Clear();
+
+        for (int i = 0; i < Screen.AllScreens.Length; i++)
+        {
+            var s = Screen.AllScreens[i];
+            cmbMonitor.Items.Add(
+                Strings.MonitorFormat(i + 1, s.Bounds.Width, s.Bounds.Height, s.Primary));
+        }
+
+        // «Все мониторы» при наличии нескольких
+        if (Screen.AllScreens.Length > 1)
+        {
+            var vs = SystemInformation.VirtualScreen;
+            cmbMonitor.Items.Add(Strings.AllMonitorsFormat(vs.Width, vs.Height));
+        }
+
+        if (selectedIdx >= 0 && selectedIdx < cmbMonitor.Items.Count)
+            cmbMonitor.SelectedIndex = selectedIdx;
+        else
+        {
+            int primaryIdx = Array.FindIndex(Screen.AllScreens, s => s.Primary);
+            cmbMonitor.SelectedIndex = Math.Max(0, primaryIdx);
+        }
+    }
+
+    private void UpdateRegionInfoLabel()
+    {
+        if (cmbMode.SelectedIndex == 1 && _customRegion != Rectangle.Empty)
+        {
+            lblRegionInfo.Text = Strings.RegionInfoFormat(_customRegion.Width, _customRegion.Height);
+            lblRegionInfo.ForeColor = Color.FromArgb(0, 120, 215);
+        }
+        else if (cmbMode.SelectedIndex == 1)
+        {
+            lblRegionInfo.Text = Strings.NoRegionSelected;
+            lblRegionInfo.ForeColor = Color.Gray;
+        }
+        else
+        {
+            lblRegionInfo.Text = "";
+        }
+    }
+
+    #endregion
+
+    #region Form Lifecycle
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        RegisterHotKey(Handle, HOTKEY_ID, 0, VK_F9);
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (_recorder is { IsRecording: true })
+            StopRecording();
+
+        UnregisterHotKey(Handle, HOTKEY_ID);
+        _recorder?.Dispose();
+        base.OnFormClosing(e);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WM_HOTKEY && m.WParam.ToInt32() == HOTKEY_ID)
+            ToggleRecording();
+
+        base.WndProc(ref m);
+    }
+
+    #endregion
+
+    #region Recording Control
+
+    private void ToggleRecording()
+    {
+        if (_recorder is { IsRecording: true })
+            StopRecording();
+        else
+            StartRecording();
+    }
+
+    private void StartRecording()
+    {
+        try
+        {
+            if (!Directory.Exists(_outputFolder))
+                Directory.CreateDirectory(_outputFolder);
+
+            Rectangle captureArea;
+
+            if (cmbMode.SelectedIndex == 1)
+            {
+                // Режим «Область экрана»
+                if (_customRegion == Rectangle.Empty)
+                {
+                    MessageBox.Show(
+                        Strings.NoRegionWarning,
+                        Strings.Error,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    return;
+                }
+                captureArea = _customRegion;
+            }
+            else if (Screen.AllScreens.Length > 1 && cmbMonitor.SelectedIndex >= Screen.AllScreens.Length)
+            {
+                // «Все мониторы»
+                captureArea = SystemInformation.VirtualScreen;
+            }
+            else
+            {
+                // Конкретный монитор
+                captureArea = Screen.AllScreens[cmbMonitor.SelectedIndex].Bounds;
+            }
+
+            int fps = int.Parse(cmbFps.SelectedItem!.ToString()!);
+            int quality = trkQuality.Value;
+            int micIndex = chkMicrophone.Checked && cmbMicrophone.SelectedIndex >= 0
+                ? cmbMicrophone.SelectedIndex
+                : -1;
+
+            _currentFile = Path.Combine(_outputFolder,
+                $"Recording_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.avi");
+
+            _recorder = new ScreenRecorder();
+            _recorder.StartRecording(_currentFile, fps, quality, captureArea, micIndex);
+
+            btnRecord.Text = Strings.StopRecording;
+            btnRecord.BackColor = Color.FromArgb(220, 53, 69);
+            SetControlsEnabled(false);
+
+            lblStatus.Text = $"{Strings.Recording} {Path.GetFileName(_currentFile)}";
+            lblStatus.ForeColor = Color.FromArgb(220, 53, 69);
+
+            tmrUpdate.Start();
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                $"{Strings.ErrorStarting}\n{ex.Message}",
+                Strings.Error,
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+    }
+
+    private void StopRecording()
+    {
+        try
+        {
+            tmrUpdate.Stop();
+            _recorder?.StopRecording();
+
+            btnRecord.Text = Strings.StartRecording;
+            btnRecord.BackColor = Color.FromArgb(40, 167, 69);
+            SetControlsEnabled(true);
+
+            if (_currentFile != null && File.Exists(_currentFile))
+            {
+                var fi = new FileInfo(_currentFile);
+                lblStatus.Text = $"{Strings.Saved} {fi.Name} ({Strings.FormatSize(fi.Length)})";
+            }
+            else
+            {
+                lblStatus.Text = Strings.RecordingFinished;
+            }
+            lblStatus.ForeColor = Color.FromArgb(40, 167, 69);
+
+            UpdateStatusBar(TimeSpan.Zero, 0);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                $"{Strings.ErrorStopping}\n{ex.Message}",
+                Strings.Error,
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+        finally
+        {
+            _recorder?.Dispose();
+            _recorder = null;
+        }
+    }
+
+    private void SetControlsEnabled(bool enabled)
+    {
+        cmbLanguage.Enabled = true; // всегда доступно
+        cmbMonitor.Enabled = enabled && cmbMode.SelectedIndex != 1;
+        cmbMode.Enabled = enabled;
+        btnSelectRegion.Enabled = enabled && cmbMode.SelectedIndex == 1;
+        cmbFps.Enabled = enabled;
+        trkQuality.Enabled = enabled;
+        chkMicrophone.Enabled = enabled;
+        cmbMicrophone.Enabled = enabled && chkMicrophone.Checked;
+        txtOutputFolder.Enabled = enabled;
+        btnBrowse.Enabled = enabled;
+    }
+
+    #endregion
+
+    #region Event Handlers
+
+    private void cmbLanguage_SelectedIndexChanged(object? sender, EventArgs e)
+    {
+        Strings.IsEnglish = cmbLanguage.SelectedIndex == 1;
+        ApplyLocalization();
+    }
+
+    private void cmbMode_SelectedIndexChanged(object? sender, EventArgs e)
+    {
+        bool isRegion = cmbMode.SelectedIndex == 1;
+        btnSelectRegion.Enabled = isRegion;
+        cmbMonitor.Enabled = !isRegion;
+        UpdateRegionInfoLabel();
+    }
+
+    private void btnSelectRegion_Click(object? sender, EventArgs e)
+    {
+        Hide();
+        Application.DoEvents();
+        Thread.Sleep(300);
+
+        using var selector = new RegionSelectorForm();
+        if (selector.ShowDialog() == DialogResult.OK)
+        {
+            _customRegion = selector.SelectedRegion;
+        }
+
+        Show();
+        Activate();
+        UpdateRegionInfoLabel();
+    }
+
+    private void chkMicrophone_CheckedChanged(object? sender, EventArgs e)
+    {
+        cmbMicrophone.Enabled = chkMicrophone.Checked;
+    }
+
+    private void trkQuality_Scroll(object? sender, EventArgs e)
+    {
+        lblQualityValue.Text = trkQuality.Value.ToString();
+    }
+
+    private void btnBrowse_Click(object? sender, EventArgs e)
+    {
+        using var dialog = new FolderBrowserDialog
+        {
+            SelectedPath = _outputFolder,
+            Description = Strings.SelectFolderDesc
+        };
+
+        if (dialog.ShowDialog() == DialogResult.OK)
+        {
+            _outputFolder = dialog.SelectedPath;
+            txtOutputFolder.Text = _outputFolder;
+        }
+    }
+
+    private void btnRecord_Click(object? sender, EventArgs e)
+    {
+        ToggleRecording();
+    }
+
+    private void tmrUpdate_Tick(object? sender, EventArgs e)
+    {
+        if (_recorder is { IsRecording: true })
+        {
+            UpdateStatusBar(_recorder.Duration, _recorder.FileSize);
+        }
+    }
+
+    #endregion
+
+    #region Helpers
+
+    private void UpdateStatusBar(TimeSpan duration, long fileSize)
+    {
+        tsslDuration.Text = duration.ToString(@"hh\:mm\:ss");
+        tsslFileSize.Text = Strings.FormatSize(fileSize);
+    }
+
+    #endregion
+}

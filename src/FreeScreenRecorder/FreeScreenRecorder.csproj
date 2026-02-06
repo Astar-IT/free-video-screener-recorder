@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>FreeScreenRecorder</RootNamespace>
+    <AssemblyName>FreeScreenRecorder</AssemblyName>
+    <Version>1.0.0</Version>
+    <Description>Free open-source screen recorder for Windows — record screen, select region, capture microphone audio</Description>
+    <Authors>ASTAR IT</Authors>
+    <Company>ASTAR IT (https://astar-it.com)</Company>
+    <Copyright>Copyright (c) 2026 ASTAR IT (https://astar-it.com)</Copyright>
+    <RepositoryUrl>https://github.com/Astar-IT/free-video-screener-recorder</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageTags>screen-recorder;video-capture;windows;dotnet;winforms;open-source;screencapture;avi;mjpeg</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NAudio" Version="2.2.1" />
+    <PackageReference Include="SharpAvi" Version="3.0.1" />
+  </ItemGroup>
+
+</Project>
