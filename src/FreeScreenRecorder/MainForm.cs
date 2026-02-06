@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text;
 using NAudio.Wave;
 
 namespace FreeScreenRecorder;
@@ -86,7 +87,9 @@ public partial class MainForm : Form
         lblQuality.Text = Strings.Quality;
         chkMicrophone.Text = Strings.RecordMicrophone;
         lblMic.Text = Strings.Microphone;
+        btnTestMic.Text = Strings.TestMic;
         lblFolder.Text = Strings.Folder;
+        btnOpenFolder.Text = Strings.OpenFolder;
 
         if (_recorder is { IsRecording: true })
             btnRecord.Text = Strings.StopRecording;
@@ -199,7 +202,6 @@ public partial class MainForm : Form
 
             if (cmbMode.SelectedIndex == 1)
             {
-                // Режим «Область экрана»
                 if (_customRegion == Rectangle.Empty)
                 {
                     MessageBox.Show(
@@ -213,12 +215,10 @@ public partial class MainForm : Form
             }
             else if (Screen.AllScreens.Length > 1 && cmbMonitor.SelectedIndex >= Screen.AllScreens.Length)
             {
-                // «Все мониторы»
                 captureArea = SystemInformation.VirtualScreen;
             }
             else
             {
-                // Конкретный монитор
                 captureArea = Screen.AllScreens[cmbMonitor.SelectedIndex].Bounds;
             }
 
@@ -258,21 +258,43 @@ public partial class MainForm : Form
         try
         {
             tmrUpdate.Stop();
+
+            // Сохраняем диагностику ДО остановки
+            string audioStatus = _recorder?.AudioStatus ?? "";
+            int audioBlocks = _recorder?.AudioBlocksWritten ?? 0;
+            int audioCallbacks = _recorder?.AudioCallbackCount ?? 0;
+            float audioPeak = _recorder?.AudioPeakLevel ?? 0;
+
             _recorder?.StopRecording();
 
             btnRecord.Text = Strings.StartRecording;
             btnRecord.BackColor = Color.FromArgb(40, 167, 69);
             SetControlsEnabled(true);
 
+            // Формируем статус с аудиодиагностикой
+            var sb = new StringBuilder();
             if (_currentFile != null && File.Exists(_currentFile))
             {
                 var fi = new FileInfo(_currentFile);
-                lblStatus.Text = $"{Strings.Saved} {fi.Name} ({Strings.FormatSize(fi.Length)})";
+                sb.Append($"{Strings.Saved} {fi.Name} ({Strings.FormatSize(fi.Length)})");
             }
             else
             {
-                lblStatus.Text = Strings.RecordingFinished;
+                sb.Append(Strings.RecordingFinished);
             }
+
+            // Аудио-диагностика в статусе
+            if (audioStatus != "")
+            {
+                if (audioBlocks > 0)
+                    sb.Append($" | \uD83C\uDFA4 {audioBlocks} {Strings.AudioBlocks}");
+                else if (audioCallbacks == 0)
+                    sb.Append($" | \uD83C\uDFA4 {Strings.NoAudio}: {audioStatus}");
+                else
+                    sb.Append($" | \uD83C\uDFA4 cb={audioCallbacks} wr={audioBlocks} peak={audioPeak:P0}");
+            }
+
+            lblStatus.Text = sb.ToString();
             lblStatus.ForeColor = Color.FromArgb(40, 167, 69);
 
             UpdateStatusBar(TimeSpan.Zero, 0);
@@ -302,6 +324,7 @@ public partial class MainForm : Form
         trkQuality.Enabled = enabled;
         chkMicrophone.Enabled = enabled;
         cmbMicrophone.Enabled = enabled && chkMicrophone.Checked;
+        btnTestMic.Enabled = enabled;
         txtOutputFolder.Enabled = enabled;
         btnBrowse.Enabled = enabled;
     }
@@ -371,11 +394,78 @@ public partial class MainForm : Form
         ToggleRecording();
     }
 
+    /// <summary>
+    /// Тест микрофона: записывает 1.5 сек, показывает результат.
+    /// </summary>
+    private async void btnTestMic_Click(object? sender, EventArgs e)
+    {
+        if (cmbMicrophone.Items.Count == 0 || cmbMicrophone.SelectedIndex < 0)
+        {
+            MessageBox.Show(Strings.MicNoDevice, Strings.MicTestTitle,
+                MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            return;
+        }
+
+        btnTestMic.Enabled = false;
+        btnTestMic.Text = Strings.Testing;
+        int deviceIndex = cmbMicrophone.SelectedIndex;
+
+        var result = await Task.Run(() => ScreenRecorder.TestMicrophone(deviceIndex));
+
+        btnTestMic.Enabled = true;
+        btnTestMic.Text = Strings.TestMic;
+
+        var sb = new StringBuilder();
+        if (result.Success)
+        {
+            sb.AppendLine($"\u2713 {Strings.MicFormatFound}: {result.Format}");
+            sb.AppendLine($"  {Strings.MicDataReceived}: {Strings.FormatSize(result.BytesRecorded)}");
+            sb.AppendLine($"  {Strings.MicPeakLevel}: {result.PeakLevel:P0}");
+            sb.AppendLine();
+
+            if (result.HasSignal)
+                sb.AppendLine($"\u2713 {Strings.MicWorking}");
+            else
+                sb.AppendLine($"\u26A0 {Strings.MicNoSignal}");
+        }
+        else
+        {
+            sb.AppendLine($"\u2717 {Strings.MicFailed}");
+            foreach (var err in result.Errors)
+                sb.AppendLine($"  - {err}");
+        }
+
+        MessageBox.Show(sb.ToString(), Strings.MicTestTitle,
+            MessageBoxButtons.OK,
+            result.Success && result.HasSignal ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+    }
+
+    /// <summary>
+    /// Открывает папку с записями в Проводнике.
+    /// </summary>
+    private void btnOpenFolder_Click(object? sender, EventArgs e)
+    {
+        if (!Directory.Exists(_outputFolder))
+            Directory.CreateDirectory(_outputFolder);
+
+        System.Diagnostics.Process.Start("explorer.exe", _outputFolder);
+    }
+
     private void tmrUpdate_Tick(object? sender, EventArgs e)
     {
         if (_recorder is { IsRecording: true })
         {
             UpdateStatusBar(_recorder.Duration, _recorder.FileSize);
+
+            // Показываем аудио-статус во время записи
+            var statusText = $"{Strings.Recording} {Path.GetFileName(_currentFile)}";
+            if (_recorder.AudioStatus != "")
+            {
+                statusText += $" | \uD83C\uDFA4 {_recorder.AudioStatus}";
+                if (_recorder.AudioBlocksWritten > 0)
+                    statusText += $", {_recorder.AudioBlocksWritten} bl";
+            }
+            lblStatus.Text = statusText;
         }
     }
 

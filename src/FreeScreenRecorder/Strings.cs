@@ -35,6 +35,9 @@ public static class Strings
     public static string RecordMicrophone => IsEnglish
         ? "Record microphone audio"
         : "Записывать звук с микрофона";
+    public static string TestMic => IsEnglish ? "Test" : "Тест";
+    public static string Testing => IsEnglish ? "Testing..." : "Тест...";
+    public static string OpenFolder => IsEnglish ? "\uD83D\uDCC2 Open folder" : "\uD83D\uDCC2 Открыть папку";
 
     // Status
     public static string Ready => IsEnglish ? "Ready to record" : "Готов к записи";
@@ -66,6 +69,28 @@ public static class Strings
 
     // Region info
     public static string NoRegionSelected => IsEnglish ? "not selected" : "не выбрана";
+
+    // Mic test
+    public static string MicTestTitle => IsEnglish ? "Microphone Test" : "Тест микрофона";
+    public static string MicFormatFound => IsEnglish ? "Format" : "Формат";
+    public static string MicDataReceived => IsEnglish ? "Data received" : "Данные получены";
+    public static string MicPeakLevel => IsEnglish ? "Peak level" : "Пиковый уровень";
+    public static string MicWorking => IsEnglish
+        ? "Microphone is working! Sound signal detected."
+        : "Микрофон работает! Звуковой сигнал обнаружен.";
+    public static string MicNoSignal => IsEnglish
+        ? "Microphone opened, but no sound signal detected.\nCheck if the microphone is not muted and try speaking into it."
+        : "Микрофон открыт, но звуковой сигнал не обнаружен.\nПроверьте, что микрофон не отключён, и попробуйте говорить в него.";
+    public static string MicFailed => IsEnglish
+        ? "Failed to open microphone. No supported audio format found."
+        : "Не удалось открыть микрофон. Не найден поддерживаемый формат.";
+    public static string MicNoDevice => IsEnglish
+        ? "No microphone selected."
+        : "Микрофон не выбран.";
+
+    // Audio status during recording
+    public static string AudioBlocks => IsEnglish ? "audio blocks" : "аудиоблоков";
+    public static string NoAudio => IsEnglish ? "no audio" : "без звука";
 
     // Format helpers
     public static string MonitorFormat(int index, int w, int h, bool primary)

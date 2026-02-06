@@ -9,6 +9,19 @@ using SharpAvi.Output;
 namespace FreeScreenRecorder;
 
 /// <summary>
+/// Результат тестирования микрофона.
+/// </summary>
+public sealed class MicTestResult
+{
+    public bool Success;
+    public string Format = "";
+    public int BytesRecorded;
+    public float PeakLevel;
+    public bool HasSignal => PeakLevel > 0.005f;
+    public List<string> Errors = new();
+}
+
+/// <summary>
 /// Ядро записи экрана и звука.
 /// Видео: захват GDI+ → BGR32 пиксели → MjpegEncoder → AVI (SharpAvi).
 /// Аудио: NAudio WaveInEvent → ConcurrentQueue → запись из потока видео.
@@ -27,8 +40,20 @@ public sealed class ScreenRecorder : IDisposable
 
     private readonly ConcurrentQueue<byte[]> _audioQueue = new();
 
+    // Диагностика аудио
+    private int _audioCallbackCount;
+    private int _audioBlocksWritten;
+    private float _audioPeakLevel;
+    private string _audioStatus = "";
+
     public bool IsRecording => _isRecording;
     public TimeSpan Duration => _isRecording ? DateTime.UtcNow - _startTime : TimeSpan.Zero;
+
+    // Публичные свойства диагностики
+    public int AudioCallbackCount => _audioCallbackCount;
+    public int AudioBlocksWritten => _audioBlocksWritten;
+    public float AudioPeakLevel => _audioPeakLevel;
+    public string AudioStatus => _audioStatus;
 
     public long FileSize
     {
@@ -87,33 +112,35 @@ public sealed class ScreenRecorder : IDisposable
 
         _filePath = filePath;
 
+        // Сброс диагностики
+        _audioCallbackCount = 0;
+        _audioBlocksWritten = 0;
+        _audioPeakLevel = 0;
+        _audioStatus = "";
+
         _writer = new AviWriter(filePath)
         {
             FramesPerSecond = fps,
             EmitIndex1 = true
         };
 
-        // Encoding stream: MjpegEncoder формирует правильные заголовки AVI
-        // и сжимает BGR32 → JPEG внутри. Без этого AVI-файл будет corrupt.
         var encoder = new MjpegEncoder(width, height, quality);
         _videoStream = _writer.AddEncodingVideoStream(encoder, true, width, height);
 
-        // Аудио
-        if (micDeviceIndex >= 0)
-        {
-            var waveFormat = InitAudioCapture(micDeviceIndex);
-            if (waveFormat != null)
-            {
-                _audioStream = _writer.AddAudioStream(
-                    waveFormat.Channels,
-                    waveFormat.SampleRate,
-                    waveFormat.BitsPerSample);
-            }
-        }
-
         _stopSignal = new ManualResetEventSlim(false);
         _startTime = DateTime.UtcNow;
+
+        // КРИТИЧНО: _isRecording = true ДО старта микрофона,
+        // иначе OnAudioData отбросит первые буферы.
         _isRecording = true;
+
+        // Аудио: прямой старт без probe.
+        // Probe (StartRecording+StopRecording на временном экземпляре) вызывал
+        // конфликт драйверов — устройство не успевало освободиться.
+        if (micDeviceIndex >= 0)
+        {
+            StartAudioCapture(micDeviceIndex);
+        }
 
         _recordingThread = new Thread(() => RecordLoop(captureArea, width, height, fps))
         {
@@ -122,12 +149,16 @@ public sealed class ScreenRecorder : IDisposable
             Name = "ScreenRecorderThread"
         };
         _recordingThread.Start();
-
-        try { _waveIn?.StartRecording(); }
-        catch { _waveIn?.Dispose(); _waveIn = null; }
+        // _waveIn.StartRecording() уже вызван внутри StartAudioCapture
     }
 
-    private WaveFormat? InitAudioCapture(int deviceIndex)
+    /// <summary>
+    /// Прямой старт аудиозахвата — без probe.
+    /// Перебираем форматы, создаём WaveInEvent, вызываем StartRecording.
+    /// Если формат не поддерживается, StartRecording бросит исключение —
+    /// ловим и пробуем следующий.
+    /// </summary>
+    private void StartAudioCapture(int deviceIndex)
     {
         WaveFormat[] candidates =
         [
@@ -140,30 +171,51 @@ public sealed class ScreenRecorder : IDisposable
 
         foreach (var fmt in candidates)
         {
+            WaveInEvent? wi = null;
             try
             {
-                using var probe = new WaveInEvent
-                {
-                    DeviceNumber = deviceIndex,
-                    WaveFormat = fmt,
-                    BufferMilliseconds = 100
-                };
-                probe.StartRecording();
-                probe.StopRecording();
-
-                _waveIn = new WaveInEvent
+                wi = new WaveInEvent
                 {
                     DeviceNumber = deviceIndex,
                     WaveFormat = fmt,
                     BufferMilliseconds = 100,
                     NumberOfBuffers = 8
                 };
-                _waveIn.DataAvailable += OnAudioData;
-                return fmt;
+                wi.DataAvailable += OnAudioData;
+                wi.RecordingStopped += OnRecordingStopped;
+
+                // Реальная валидация формата — waveInOpen внутри
+                wi.StartRecording();
+
+                // Формат поддерживается, устройство открыто и пишет.
+                _waveIn = wi;
+                _audioStream = _writer!.AddAudioStream(
+                    fmt.Channels, fmt.SampleRate, fmt.BitsPerSample);
+
+                _audioStatus = $"OK: {fmt.SampleRate} Hz, {fmt.Channels}ch, {fmt.BitsPerSample}bit";
+                return;
             }
-            catch { /* формат не поддерживается */ }
+            catch (Exception ex)
+            {
+                _audioStatus = ex.Message;
+                wi?.Dispose();
+            }
         }
-        return null;
+
+        _audioStatus = Strings.IsEnglish
+            ? "No supported audio format"
+            : "Нет поддерживаемого формата";
+    }
+
+    /// <summary>
+    /// NAudio сообщает о фатальной ошибке аудио.
+    /// </summary>
+    private void OnRecordingStopped(object? sender, StoppedEventArgs e)
+    {
+        if (e.Exception != null)
+        {
+            _audioStatus = $"Audio error: {e.Exception.Message}";
+        }
     }
 
     /// <summary>
@@ -195,7 +247,6 @@ public sealed class ScreenRecorder : IDisposable
                     DrawCursorOnGraphics(g, captureArea.Left, captureArea.Top);
                 }
 
-                // BGR32 пиксели из bitmap → frameBuffer
                 var bits = bitmap.LockBits(
                     new Rectangle(0, 0, width, height),
                     ImageLockMode.ReadOnly,
@@ -203,7 +254,6 @@ public sealed class ScreenRecorder : IDisposable
                 Marshal.Copy(bits.Scan0, frameBuffer, 0, frameBuffer.Length);
                 bitmap.UnlockBits(bits);
 
-                // Encoding stream: encoder сжимает в JPEG и пишет в AVI
                 _videoStream!.WriteFrame(true, frameBuffer, 0, frameBuffer.Length);
             }
             catch
@@ -230,7 +280,11 @@ public sealed class ScreenRecorder : IDisposable
         if (_audioStream == null) return;
         while (_audioQueue.TryDequeue(out var data))
         {
-            try { _audioStream.WriteBlock(data, 0, data.Length); }
+            try
+            {
+                _audioStream.WriteBlock(data, 0, data.Length);
+                Interlocked.Increment(ref _audioBlocksWritten);
+            }
             catch { /* пропуск блока */ }
         }
     }
@@ -257,6 +311,9 @@ public sealed class ScreenRecorder : IDisposable
         finally { g.ReleaseHdc(hdc); }
     }
 
+    /// <summary>
+    /// Callback NAudio. Копирует данные в очередь, считает callback'и и пиковый уровень.
+    /// </summary>
     private void OnAudioData(object? sender, WaveInEventArgs e)
     {
         if (!_isRecording || e.BytesRecorded == 0) return;
@@ -265,6 +322,15 @@ public sealed class ScreenRecorder : IDisposable
             var copy = new byte[e.BytesRecorded];
             Buffer.BlockCopy(e.Buffer, 0, copy, 0, e.BytesRecorded);
             _audioQueue.Enqueue(copy);
+
+            Interlocked.Increment(ref _audioCallbackCount);
+
+            // Пиковый уровень (16-bit PCM samples)
+            for (int i = 0; i < e.BytesRecorded - 1; i += 2)
+            {
+                float level = Math.Abs(BitConverter.ToInt16(e.Buffer, i)) / 32768f;
+                if (level > _audioPeakLevel) _audioPeakLevel = level;
+            }
         }
         catch { /* не ронять поток NAudio */ }
     }
@@ -289,4 +355,67 @@ public sealed class ScreenRecorder : IDisposable
     }
 
     public void Dispose() => StopRecording();
+
+    /// <summary>
+    /// Тестирование микрофона: открывает устройство, записывает ~1.5 сек,
+    /// проверяет наличие данных и уровень сигнала.
+    /// </summary>
+    public static MicTestResult TestMicrophone(int deviceIndex)
+    {
+        var result = new MicTestResult();
+
+        WaveFormat[] candidates =
+        [
+            new(44100, 16, 1),
+            new(48000, 16, 1),
+            new(44100, 16, 2),
+            new(48000, 16, 2),
+            new(16000, 16, 1),
+        ];
+
+        foreach (var fmt in candidates)
+        {
+            try
+            {
+                int totalBytes = 0;
+                float maxLevel = 0;
+
+                using var wi = new WaveInEvent
+                {
+                    DeviceNumber = deviceIndex,
+                    WaveFormat = fmt,
+                    BufferMilliseconds = 100,
+                    NumberOfBuffers = 8
+                };
+
+                wi.DataAvailable += (_, e) =>
+                {
+                    totalBytes += e.BytesRecorded;
+                    for (int i = 0; i < e.BytesRecorded - 1; i += 2)
+                    {
+                        float level = Math.Abs(BitConverter.ToInt16(e.Buffer, i)) / 32768f;
+                        if (level > maxLevel) maxLevel = level;
+                    }
+                };
+
+                wi.StartRecording();
+                Thread.Sleep(1500);
+                wi.StopRecording();
+
+                result.Success = true;
+                result.Format = $"{fmt.SampleRate} Hz, {fmt.BitsPerSample} bit, " +
+                    (fmt.Channels == 1 ? "mono" : "stereo");
+                result.BytesRecorded = totalBytes;
+                result.PeakLevel = maxLevel;
+                return result;
+            }
+            catch (Exception ex)
+            {
+                result.Errors.Add($"{fmt.SampleRate}/{fmt.Channels}ch: {ex.Message}");
+            }
+        }
+
+        result.Success = false;
+        return result;
+    }
 }

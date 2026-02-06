@@ -34,10 +34,12 @@ partial class MainForm
         chkMicrophone = new CheckBox();
         lblMic = new Label();
         cmbMicrophone = new ComboBox();
+        btnTestMic = new Button();
         lblFolder = new Label();
         txtOutputFolder = new TextBox();
         btnBrowse = new Button();
         btnRecord = new Button();
+        btnOpenFolder = new Button();
         lblStatus = new Label();
         statusStrip = new StatusStrip();
         tsslDuration = new ToolStripStatusLabel();
@@ -151,7 +153,15 @@ partial class MainForm
         cmbMicrophone.Enabled = false;
         cmbMicrophone.Location = new Point(110, 142);
         cmbMicrophone.Name = "cmbMicrophone";
-        cmbMicrophone.Size = new Size(345, 23);
+        cmbMicrophone.Size = new Size(260, 23);
+
+        // === btnTestMic ===
+        btnTestMic.Location = new Point(377, 141);
+        btnTestMic.Name = "btnTestMic";
+        btnTestMic.Size = new Size(78, 25);
+        btnTestMic.Text = "\u0422\u0435\u0441\u0442";
+        btnTestMic.UseVisualStyleBackColor = true;
+        btnTestMic.Click += btnTestMic_Click;
 
         // === lblFolder ===
         lblFolder.AutoSize = true;
@@ -187,10 +197,24 @@ partial class MainForm
         btnRecord.Cursor = Cursors.Hand;
         btnRecord.Click += btnRecord_Click;
 
+        // === btnOpenFolder ===
+        btnOpenFolder.FlatStyle = FlatStyle.Flat;
+        btnOpenFolder.BackColor = Color.FromArgb(240, 240, 240);
+        btnOpenFolder.ForeColor = Color.FromArgb(50, 50, 50);
+        btnOpenFolder.Font = new Font("Segoe UI", 9F);
+        btnOpenFolder.Location = new Point(15, 270);
+        btnOpenFolder.Name = "btnOpenFolder";
+        btnOpenFolder.Size = new Size(135, 26);
+        btnOpenFolder.Text = "\uD83D\uDCC2 \u041E\u0442\u043A\u0440\u044B\u0442\u044C \u043F\u0430\u043F\u043A\u0443";
+        btnOpenFolder.FlatAppearance.BorderColor = Color.FromArgb(200, 200, 200);
+        btnOpenFolder.FlatAppearance.BorderSize = 1;
+        btnOpenFolder.Cursor = Cursors.Hand;
+        btnOpenFolder.Click += btnOpenFolder_Click;
+
         // === lblStatus ===
-        lblStatus.Location = new Point(15, 274);
+        lblStatus.Location = new Point(158, 275);
         lblStatus.Name = "lblStatus";
-        lblStatus.Size = new Size(440, 20);
+        lblStatus.Size = new Size(297, 20);
         lblStatus.Text = "\u0413\u043E\u0442\u043E\u0432 \u043A \u0437\u0430\u043F\u0438\u0441\u0438";
         lblStatus.ForeColor = Color.Gray;
 
@@ -220,7 +244,7 @@ partial class MainForm
         // === MainForm ===
         AutoScaleDimensions = new SizeF(7F, 15F);
         AutoScaleMode = AutoScaleMode.Font;
-        ClientSize = new Size(470, 325);
+        ClientSize = new Size(470, 330);
         Controls.Add(cmbLanguage);
         Controls.Add(lblMonitor);
         Controls.Add(cmbMonitor);
@@ -236,10 +260,12 @@ partial class MainForm
         Controls.Add(chkMicrophone);
         Controls.Add(lblMic);
         Controls.Add(cmbMicrophone);
+        Controls.Add(btnTestMic);
         Controls.Add(lblFolder);
         Controls.Add(txtOutputFolder);
         Controls.Add(btnBrowse);
         Controls.Add(btnRecord);
+        Controls.Add(btnOpenFolder);
         Controls.Add(lblStatus);
         Controls.Add(statusStrip);
         FormBorderStyle = FormBorderStyle.FixedSingle;
@@ -272,10 +298,12 @@ partial class MainForm
     private CheckBox chkMicrophone;
     private Label lblMic;
     private ComboBox cmbMicrophone;
+    private Button btnTestMic;
     private Label lblFolder;
     private TextBox txtOutputFolder;
     private Button btnBrowse;
     private Button btnRecord;
+    private Button btnOpenFolder;
     private Label lblStatus;
     private StatusStrip statusStrip;
     private ToolStripStatusLabel tsslDuration;
