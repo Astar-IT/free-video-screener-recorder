@@ -451,6 +451,15 @@ public partial class MainForm : Form
         System.Diagnostics.Process.Start("explorer.exe", _outputFolder);
     }
 
+    /// <summary>
+    /// Открывает окно «О программе» с брендингом ASTAR IT.
+    /// </summary>
+    private void tsslAbout_Click(object? sender, EventArgs e)
+    {
+        using var about = new AboutForm();
+        about.ShowDialog(this);
+    }
+
     private void tmrUpdate_Tick(object? sender, EventArgs e)
     {
         if (_recorder is { IsRecording: true })

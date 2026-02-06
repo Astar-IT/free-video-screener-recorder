@@ -219,8 +219,16 @@ partial class MainForm
         lblStatus.ForeColor = Color.Gray;
 
         // === statusStrip ===
+        tsslAbout = new ToolStripStatusLabel();
+        tsslAbout.Name = "tsslAbout";
+        tsslAbout.Text = "\u00A9 ASTAR IT";
+        tsslAbout.IsLink = true;
+        tsslAbout.LinkColor = Color.FromArgb(0, 120, 215);
+        tsslAbout.Font = new Font("Segoe UI", 8F);
+        tsslAbout.Click += tsslAbout_Click;
+
         statusStrip.Items.AddRange(new ToolStripItem[] {
-            tsslDuration, tsslSeparator, tsslFileSize
+            tsslDuration, tsslSeparator, tsslAbout, tsslFileSize
         });
         statusStrip.Name = "statusStrip";
 
@@ -308,6 +316,7 @@ partial class MainForm
     private StatusStrip statusStrip;
     private ToolStripStatusLabel tsslDuration;
     private ToolStripStatusLabel tsslSeparator;
+    private ToolStripStatusLabel tsslAbout;
     private ToolStripStatusLabel tsslFileSize;
     private System.Windows.Forms.Timer tmrUpdate;
 }

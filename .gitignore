@@ -46,3 +46,4 @@ msbuild.wrn
 TestResults/
 BenchmarkDotNet.Artifacts/
 publish/
+release/

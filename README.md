@@ -1,12 +1,14 @@
 # Free Screen Recorder
 
-**Бесплатная программа с открытым исходным кодом для записи видео с экрана Windows с захватом звука**
-**Free open-source screen recording software for Windows with audio capture**
+### Бесплатная альтернатива Bandicam, OBS и Camtasia — без ограничений, без водяных знаков, без рекламы
+
+### Free alternative to Bandicam, OBS and Camtasia — no limits, no watermarks, no ads
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![.NET](https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet)](https://dotnet.microsoft.com/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0078D6?logo=windows)](https://www.microsoft.com/windows)
 [![GitHub release](https://img.shields.io/github/v/release/astar-it/free-video-screener-recorder?label=Release)](https://github.com/Astar-IT/free-video-screener-recorder/releases)
+[![Open Source](https://img.shields.io/badge/Open%20Source-100%25%20Free-brightgreen)](https://github.com/Astar-IT/free-video-screener-recorder)
 
 ---
 
@@ -18,16 +20,37 @@
 
 ### Описание
 
-**Free Screen Recorder** — бесплатная, легковесная утилита для записи видео с экрана компьютера под управлением Windows 10/11. Поддерживает запись всего экрана, выбранной области или нескольких мониторов одновременно. Опционально записывает звук с микрофона. Идеально подходит для создания скринкастов, видеоинструкций, записи онлайн-совещаний и демонстраций.
+**Free Screen Recorder** — полностью бесплатная программа для записи видео с экрана Windows.
+Никаких ограничений по времени записи, никаких водяных знаков, никакой рекламы внутри программы.
+Открытый исходный код, лицензия MIT — используйте как хотите.
 
-Разработано компанией [ASTAR IT](https://astar-it.com) — IT-компания из Челябинска, Россия.
+**Зачем платить за Bandicam, если есть Free Screen Recorder?**
+
+| | Free Screen Recorder | Bandicam (бесплатная) | Bandicam (платная) |
+|---|:---:|:---:|:---:|
+| Запись экрана | ✅ | ✅ | ✅ |
+| Без ограничения времени | ✅ | ❌ (10 мин) | ✅ |
+| Без водяных знаков | ✅ | ❌ | ✅ |
+| Запись области экрана | ✅ | ✅ | ✅ |
+| Несколько мониторов | ✅ | ✅ | ✅ |
+| Запись микрофона | ✅ | ✅ | ✅ |
+| Горячие клавиши | ✅ (F9) | ✅ | ✅ |
+| Открытый исходный код | ✅ | ❌ | ❌ |
+| Цена | **Бесплатно** | Бесплатно* | ~$40 |
+
+_* Bandicam бесплатная версия ограничена 10 минутами записи и добавляет водяной знак._
+
+Разработано компанией **[ASTAR IT](https://astar-it.com)** — IT-компания, Челябинск, Россия.
 
 ### Возможности
 
 - Запись видео с экрана в формате AVI (кодек Motion JPEG)
+- Без ограничений по времени — записывайте сколько угодно
+- Без водяных знаков — чистое видео
 - Выбор области записи — весь экран или произвольный прямоугольник
 - Поддержка нескольких мониторов — запись одного или всех мониторов
-- Захват звука с микрофона (опционально, PCM 44100 Гц)
+- Захват звука с микрофона с автоопределением формата
+- Тестирование микрофона перед записью
 - Настройка FPS (10 / 15 / 20 / 24 / 30 кадров в секунду)
 - Настройка качества изображения (10–100%)
 - Отображение курсора мыши в записи
@@ -35,7 +58,7 @@
 - Двуязычный интерфейс — русский и английский
 - Отображение длительности и размера файла в реальном времени
 - Неограниченный размер файла (OpenDML AVI)
-- Не требует установки — portable-приложение
+- Установщик (Inno Setup) или portable-версия
 
 ### Системные требования
 
@@ -46,11 +69,15 @@
 | ОЗУ | от 256 МБ |
 | Диск | зависит от длительности записи |
 
-### Установка и запуск
+### Установка
 
-#### Скачать готовый exe
+#### Установщик (рекомендуется)
 
-Скачайте последнюю версию из раздела [Releases](https://github.com/Astar-IT/free-video-screener-recorder/releases).
+Скачайте `FreeScreenRecorder-Setup.exe` из раздела [Releases](https://github.com/Astar-IT/free-video-screener-recorder/releases). Установщик создаёт ярлыки на рабочем столе и в меню «Пуск», регистрирует программу в «Установка и удаление программ».
+
+#### Portable (без установки)
+
+Скачайте `FreeScreenRecorder.exe` из раздела [Releases](https://github.com/Astar-IT/free-video-screener-recorder/releases) — один файл, запускается без установки.
 
 #### Сборка из исходников
 
@@ -67,8 +94,6 @@ dotnet run --project src/FreeScreenRecorder -c Release
 dotnet publish src/FreeScreenRecorder -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
 ```
 
-Результат: `publish/FreeScreenRecorder.exe` — один файл, не требующий установки .NET Runtime.
-
 ### Использование
 
 1. Запустите **FreeScreenRecorder.exe**
@@ -76,10 +101,10 @@ dotnet publish src/FreeScreenRecorder -c Release -r win-x64 --self-contained tru
 3. Выберите режим: «Весь экран» или «Область экрана»
 4. При выборе области — нажмите «Выбрать» и выделите прямоугольник мышью
 5. Настройте FPS и качество
-6. При необходимости включите запись микрофона
+6. При необходимости включите запись микрофона (кнопка «Тест» проверит микрофон)
 7. Нажмите **НАЧАТЬ ЗАПИСЬ** или клавишу **F9**
 8. Для остановки — нажмите **ОСТАНОВИТЬ** или повторно **F9**
-9. Файл сохраняется в выбранную папку (по умолчанию: `Видео/ScreenRecordings`)
+9. Нажмите **Открыть папку** чтобы посмотреть записи
 
 ### Формат выходных файлов
 
@@ -87,7 +112,7 @@ dotnet publish src/FreeScreenRecorder -c Release -r win-x64 --self-contained tru
 |----------|----------|
 | Контейнер | AVI (OpenDML, без ограничения 2 ГБ) |
 | Видеокодек | Motion JPEG (MJPEG) |
-| Аудио | PCM, 44100 Гц, моно, 16 бит |
+| Аудио | PCM, 44100 Гц, моно/стерео, 16 бит |
 
 Конвертация в MP4 (при необходимости):
 
@@ -101,16 +126,37 @@ ffmpeg -i recording.avi -c:v libx264 -crf 23 -c:a aac output.mp4
 
 ### Description
 
-**Free Screen Recorder** is a free, lightweight, open-source screen recording application for Windows 10/11. It supports full-screen recording, custom region selection, and multi-monitor capture. Optionally records microphone audio. Perfect for creating screencasts, video tutorials, recording online meetings and demos.
+**Free Screen Recorder** is a completely free screen recording application for Windows.
+No time limits, no watermarks, no ads inside the application.
+Open source, MIT license — use it however you want.
 
-Developed by [ASTAR IT](https://astar-it.com) — IT company from Chelyabinsk, Russia.
+**Why pay for Bandicam when Free Screen Recorder exists?**
+
+| | Free Screen Recorder | Bandicam (free) | Bandicam (paid) |
+|---|:---:|:---:|:---:|
+| Screen recording | ✅ | ✅ | ✅ |
+| No time limit | ✅ | ❌ (10 min) | ✅ |
+| No watermark | ✅ | ❌ | ✅ |
+| Region selection | ✅ | ✅ | ✅ |
+| Multi-monitor | ✅ | ✅ | ✅ |
+| Microphone capture | ✅ | ✅ | ✅ |
+| Hotkeys | ✅ (F9) | ✅ | ✅ |
+| Open source | ✅ | ❌ | ❌ |
+| Price | **Free** | Free* | ~$40 |
+
+_* Bandicam free version is limited to 10-minute recordings and adds a watermark._
+
+Developed by **[ASTAR IT](https://astar-it.com)** — IT company, Chelyabinsk, Russia.
 
 ### Features
 
 - Screen video recording in AVI format (Motion JPEG codec)
+- No time limits — record as long as you want
+- No watermarks — clean video output
 - Recording area selection — full screen or custom rectangle region
 - Multi-monitor support — record a single monitor or all monitors at once
-- Microphone audio capture (optional, PCM 44100 Hz)
+- Microphone audio capture with automatic format detection
+- Microphone testing before recording
 - Adjustable FPS (10 / 15 / 20 / 24 / 30 frames per second)
 - Adjustable image quality (10–100%)
 - Mouse cursor overlay in recording
@@ -118,7 +164,7 @@ Developed by [ASTAR IT](https://astar-it.com) — IT company from Chelyabinsk, R
 - Bilingual interface — Russian and English
 - Real-time duration and file size display
 - Unlimited file size (OpenDML AVI)
-- No installation required — portable application
+- Installer (Inno Setup) or portable version
 
 ### System Requirements
 
@@ -131,9 +177,13 @@ Developed by [ASTAR IT](https://astar-it.com) — IT company from Chelyabinsk, R
 
 ### Installation
 
-#### Download
+#### Installer (recommended)
 
-Download the latest release from [Releases](https://github.com/Astar-IT/free-video-screener-recorder/releases).
+Download `FreeScreenRecorder-Setup.exe` from [Releases](https://github.com/Astar-IT/free-video-screener-recorder/releases). The installer creates desktop and Start Menu shortcuts, and registers the app in "Add/Remove Programs".
+
+#### Portable (no installation)
+
+Download `FreeScreenRecorder.exe` from [Releases](https://github.com/Astar-IT/free-video-screener-recorder/releases) — a single executable, runs without installation.
 
 #### Build from Source
 
@@ -150,8 +200,6 @@ dotnet run --project src/FreeScreenRecorder -c Release
 dotnet publish src/FreeScreenRecorder -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
 ```
 
-Result: `publish/FreeScreenRecorder.exe` — a single executable, no .NET Runtime installation required.
-
 ### Usage
 
 1. Run **FreeScreenRecorder.exe**
@@ -159,10 +207,10 @@ Result: `publish/FreeScreenRecorder.exe` — a single executable, no .NET Runtim
 3. Choose mode: "Full screen" or "Screen region"
 4. For region mode — click "Select" and drag a rectangle with the mouse
 5. Adjust FPS and quality
-6. Optionally enable microphone recording
+6. Optionally enable microphone recording ("Test" button to verify)
 7. Click **START RECORDING** or press **F9**
 8. To stop — click **STOP RECORDING** or press **F9** again
-9. File is saved to the selected folder (default: `Videos/ScreenRecordings`)
+9. Click **Open folder** to view recordings
 
 ### Output Format
 
@@ -170,7 +218,7 @@ Result: `publish/FreeScreenRecorder.exe` — a single executable, no .NET Runtim
 |-----------|-------|
 | Container | AVI (OpenDML, no 2 GB limit) |
 | Video codec | Motion JPEG (MJPEG) |
-| Audio | PCM, 44100 Hz, mono, 16-bit |
+| Audio | PCM, 44100 Hz, mono/stereo, 16-bit |
 
 Convert to MP4 (if needed):
 
@@ -190,13 +238,15 @@ ffmpeg -i recording.avi -c:v libx264 -crf 23 -c:a aac output.mp4
 | Audio Capture | [NAudio](https://github.com/naudio/NAudio) |
 | Screen Capture | GDI+ (System.Drawing) |
 | Video Codec | Motion JPEG (MJPEG) |
+| Installer | [Inno Setup](https://jrsoftware.org/isinfo.php) |
 
 ## Authors
 
 Developed and maintained by **[ASTAR IT](https://astar-it.com)** — IT-компания из Челябинска, Россия / IT company from Chelyabinsk, Russia.
 
 - Website: [astar-it.com](https://astar-it.com)
-- GitHub: [github.com/astar-it](https://github.com/Astar-IT)
+- GitHub: [github.com/Astar-IT](https://github.com/Astar-IT)
+- Email: info@astar-it.com
 
 ## Contributing
 
@@ -216,4 +266,4 @@ Copyright (c) 2026 [ASTAR IT](https://astar-it.com)
 
 ---
 
-**Keywords / Ключевые слова:** screen recorder, free screen recorder, open source screen recorder, Windows screen capture, video capture software, record screen Windows, запись экрана, бесплатная запись экрана, программа для записи экрана, захват видео с экрана Windows, запись видео с экрана бесплатно, скринкаст, screen recording tool, screencapture, AVI recorder, MJPEG recorder, dotnet WinForms screen recorder
+**Keywords / Ключевые слова:** screen recorder, free screen recorder, bandicam alternative, free bandicam, bandicam free alternative, open source screen recorder, Windows screen capture, video capture software, record screen Windows, free screen recording software, screen recorder without watermark, screen recorder no time limit, запись экрана, бесплатная запись экрана, аналог bandicam бесплатный, bandicam бесплатная альтернатива, программа для записи экрана бесплатно, захват видео с экрана Windows, запись видео с экрана без ограничений, запись экрана без водяных знаков, скринкаст, screen recording tool, screencapture, AVI recorder, MJPEG recorder, dotnet WinForms screen recorder, OBS alternative lightweight, camtasia free alternative
