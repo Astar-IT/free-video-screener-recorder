@@ -10,6 +10,9 @@ public partial class MainForm : Form
     private string _outputFolder = string.Empty;
     private string? _currentFile;
     private Rectangle _customRegion = Rectangle.Empty;
+    private nint _selectedWindowHandle = IntPtr.Zero;
+    private string _selectedWindowTitle = string.Empty;
+    private Rectangle _selectedWindowBounds = Rectangle.Empty;
 
     #region Win32 Hotkey
 
@@ -74,13 +77,16 @@ public partial class MainForm : Form
         lblMode.Text = Strings.Mode;
 
         // Режим записи
-        int modeIdx = Math.Max(0, cmbMode.SelectedIndex);
+        int modeIdx = Math.Clamp(cmbMode.SelectedIndex, 0, 2);
         cmbMode.Items.Clear();
         cmbMode.Items.Add(Strings.FullScreen);
         cmbMode.Items.Add(Strings.ScreenRegion);
+        cmbMode.Items.Add(Strings.ApplicationWindow);
         cmbMode.SelectedIndex = modeIdx;
 
-        btnSelectRegion.Text = Strings.SelectRegion;
+        btnSelectRegion.Text = cmbMode.SelectedIndex == 2
+            ? Strings.SelectWindow
+            : Strings.SelectRegion;
         UpdateRegionInfoLabel();
 
         lblFps.Text = Strings.Fps;
@@ -90,6 +96,7 @@ public partial class MainForm : Form
         btnTestMic.Text = Strings.TestMic;
         lblFolder.Text = Strings.Folder;
         btnOpenFolder.Text = Strings.OpenFolder;
+        btnVideoEditor.Text = Strings.VideoEditor;
 
         if (_recorder is { IsRecording: true })
             btnRecord.Text = Strings.StopRecording;
@@ -143,6 +150,28 @@ public partial class MainForm : Form
         else if (cmbMode.SelectedIndex == 1)
         {
             lblRegionInfo.Text = Strings.NoRegionSelected;
+            lblRegionInfo.ForeColor = Color.Gray;
+        }
+        else if (cmbMode.SelectedIndex == 2 && _selectedWindowHandle != IntPtr.Zero)
+        {
+            if (WindowCaptureHelper.TryGetWindowBounds(_selectedWindowHandle, out var liveBounds))
+            {
+                _selectedWindowBounds = liveBounds;
+                lblRegionInfo.Text = Strings.WindowInfoFormat(
+                    TrimText(_selectedWindowTitle, 28),
+                    _selectedWindowBounds.Width,
+                    _selectedWindowBounds.Height);
+                lblRegionInfo.ForeColor = Color.FromArgb(0, 120, 215);
+            }
+            else
+            {
+                lblRegionInfo.Text = Strings.NoWindowSelected;
+                lblRegionInfo.ForeColor = Color.Gray;
+            }
+        }
+        else if (cmbMode.SelectedIndex == 2)
+        {
+            lblRegionInfo.Text = Strings.NoWindowSelected;
             lblRegionInfo.ForeColor = Color.Gray;
         }
         else
@@ -199,6 +228,7 @@ public partial class MainForm : Form
                 Directory.CreateDirectory(_outputFolder);
 
             Rectangle captureArea;
+            Func<Rectangle>? dynamicCaptureAreaProvider = null;
 
             if (cmbMode.SelectedIndex == 1)
             {
@@ -212,6 +242,31 @@ public partial class MainForm : Form
                     return;
                 }
                 captureArea = _customRegion;
+            }
+            else if (cmbMode.SelectedIndex == 2)
+            {
+                if (_selectedWindowHandle == IntPtr.Zero ||
+                    !WindowCaptureHelper.TryGetWindowBounds(_selectedWindowHandle, out captureArea))
+                {
+                    MessageBox.Show(
+                        Strings.NoWindowWarning,
+                        Strings.Error,
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    return;
+                }
+
+                _selectedWindowBounds = captureArea;
+                dynamicCaptureAreaProvider = () =>
+                {
+                    if (WindowCaptureHelper.TryGetWindowBounds(_selectedWindowHandle, out var bounds))
+                    {
+                        _selectedWindowBounds = bounds;
+                        return bounds;
+                    }
+
+                    return _selectedWindowBounds;
+                };
             }
             else if (Screen.AllScreens.Length > 1 && cmbMonitor.SelectedIndex >= Screen.AllScreens.Length)
             {
@@ -232,7 +287,7 @@ public partial class MainForm : Form
                 $"Recording_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}.avi");
 
             _recorder = new ScreenRecorder();
-            _recorder.StartRecording(_currentFile, fps, quality, captureArea, micIndex);
+            _recorder.StartRecording(_currentFile, fps, quality, captureArea, micIndex, dynamicCaptureAreaProvider);
 
             btnRecord.Text = Strings.StopRecording;
             btnRecord.BackColor = Color.FromArgb(220, 53, 69);
@@ -328,9 +383,9 @@ public partial class MainForm : Form
     private void SetControlsEnabled(bool enabled)
     {
         cmbLanguage.Enabled = true; // всегда доступно
-        cmbMonitor.Enabled = enabled && cmbMode.SelectedIndex != 1;
+        cmbMonitor.Enabled = enabled && cmbMode.SelectedIndex == 0;
         cmbMode.Enabled = enabled;
-        btnSelectRegion.Enabled = enabled && cmbMode.SelectedIndex == 1;
+        btnSelectRegion.Enabled = enabled && (cmbMode.SelectedIndex == 1 || cmbMode.SelectedIndex == 2);
         cmbFps.Enabled = enabled;
         trkQuality.Enabled = enabled;
         chkMicrophone.Enabled = enabled;
@@ -338,6 +393,7 @@ public partial class MainForm : Form
         btnTestMic.Enabled = enabled;
         txtOutputFolder.Enabled = enabled;
         btnBrowse.Enabled = enabled;
+        btnVideoEditor.Enabled = enabled;
     }
 
     #endregion
@@ -353,25 +409,40 @@ public partial class MainForm : Form
     private void cmbMode_SelectedIndexChanged(object? sender, EventArgs e)
     {
         bool isRegion = cmbMode.SelectedIndex == 1;
-        btnSelectRegion.Enabled = isRegion;
-        cmbMonitor.Enabled = !isRegion;
+        bool isWindow = cmbMode.SelectedIndex == 2;
+        btnSelectRegion.Enabled = isRegion || isWindow;
+        btnSelectRegion.Text = isWindow ? Strings.SelectWindow : Strings.SelectRegion;
+        cmbMonitor.Enabled = cmbMode.SelectedIndex == 0;
         UpdateRegionInfoLabel();
     }
 
     private void btnSelectRegion_Click(object? sender, EventArgs e)
     {
-        Hide();
-        Application.DoEvents();
-        Thread.Sleep(300);
-
-        using var selector = new RegionSelectorForm();
-        if (selector.ShowDialog() == DialogResult.OK)
+        if (cmbMode.SelectedIndex == 1)
         {
-            _customRegion = selector.SelectedRegion;
-        }
+            Hide();
+            Application.DoEvents();
+            Thread.Sleep(300);
 
-        Show();
-        Activate();
+            using var selector = new RegionSelectorForm();
+            if (selector.ShowDialog() == DialogResult.OK)
+            {
+                _customRegion = selector.SelectedRegion;
+            }
+
+            Show();
+            Activate();
+        }
+        else if (cmbMode.SelectedIndex == 2)
+        {
+            using var picker = new WindowPickerForm();
+            if (picker.ShowDialog(this) == DialogResult.OK && picker.SelectedWindow != null)
+            {
+                _selectedWindowHandle = picker.SelectedWindow.Handle;
+                _selectedWindowTitle = picker.SelectedWindow.Title;
+                _selectedWindowBounds = picker.SelectedWindow.Bounds;
+            }
+        }
         UpdateRegionInfoLabel();
     }
 
@@ -507,6 +578,19 @@ public partial class MainForm : Form
     }
 
     /// <summary>
+    /// Открывает примитивный редактор видео:
+    /// выбор файла из папки, обрезка start/end, экспорт AVI/GIF.
+    /// </summary>
+    private void btnVideoEditor_Click(object? sender, EventArgs e)
+    {
+        if (!Directory.Exists(_outputFolder))
+            Directory.CreateDirectory(_outputFolder);
+
+        using var editor = new VideoEditorForm(_outputFolder);
+        editor.ShowDialog(this);
+    }
+
+    /// <summary>
     /// Открывает окно «О программе» с брендингом ASTAR IT.
     /// </summary>
     private void tsslAbout_Click(object? sender, EventArgs e)
@@ -541,6 +625,13 @@ public partial class MainForm : Form
     {
         tsslDuration.Text = duration.ToString(@"hh\:mm\:ss");
         tsslFileSize.Text = Strings.FormatSize(fileSize);
+    }
+
+    private static string TrimText(string value, int maxLen)
+    {
+        if (string.IsNullOrEmpty(value) || value.Length <= maxLen)
+            return value;
+        return value[..(maxLen - 3)] + "...";
     }
 
     #endregion

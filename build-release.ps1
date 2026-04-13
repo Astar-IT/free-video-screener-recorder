@@ -22,7 +22,7 @@ $rootDir = $PSScriptRoot
 $projectDir = "$rootDir\src\FreeScreenRecorder"
 $publishDir = "$rootDir\publish"
 $releaseDir = "$rootDir\release"
-$version = "1.0.0"
+$version = "1.1.0"
 
 Write-Host ""
 Write-Host "============================================" -ForegroundColor Cyan
@@ -76,6 +76,7 @@ if ($Installer) {
     $iscc = $null
     $isccPaths = @(
         "ISCC.exe",
+        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
         "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
         "${env:ProgramFiles}\Inno Setup 6\ISCC.exe",
         "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
@@ -124,5 +125,5 @@ Get-ChildItem $releaseDir | ForEach-Object {
     Write-Host "   $($_.Name) ($([math]::Round($size, 1)) MB)" -ForegroundColor White
 }
 Write-Host ""
-Write-Host " Developed by ASTAR IT — astar-it.com" -ForegroundColor Cyan
+Write-Host " Developed by ASTAR IT - astar-it.com" -ForegroundColor Cyan
 Write-Host ""

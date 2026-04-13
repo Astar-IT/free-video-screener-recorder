@@ -40,6 +40,7 @@ partial class MainForm
         btnBrowse = new Button();
         btnRecord = new Button();
         btnOpenFolder = new Button();
+        btnVideoEditor = new Button();
         lblStatus = new Label();
         statusStrip = new StatusStrip();
         tsslDuration = new ToolStripStatusLabel();
@@ -87,7 +88,7 @@ partial class MainForm
         // === btnSelectRegion ===
         btnSelectRegion.Location = new Point(264, 45);
         btnSelectRegion.Name = "btnSelectRegion";
-        btnSelectRegion.Size = new Size(75, 25);
+        btnSelectRegion.Size = new Size(95, 25);
         btnSelectRegion.Text = "\u0412\u044B\u0431\u0440\u0430\u0442\u044C";
         btnSelectRegion.UseVisualStyleBackColor = true;
         btnSelectRegion.Enabled = false;
@@ -95,7 +96,7 @@ partial class MainForm
 
         // === lblRegionInfo ===
         lblRegionInfo.AutoSize = true;
-        lblRegionInfo.Location = new Point(348, 49);
+        lblRegionInfo.Location = new Point(365, 49);
         lblRegionInfo.Name = "lblRegionInfo";
         lblRegionInfo.ForeColor = Color.Gray;
         lblRegionInfo.Text = "";
@@ -211,10 +212,24 @@ partial class MainForm
         btnOpenFolder.Cursor = Cursors.Hand;
         btnOpenFolder.Click += btnOpenFolder_Click;
 
+        // === btnVideoEditor ===
+        btnVideoEditor.FlatStyle = FlatStyle.Flat;
+        btnVideoEditor.BackColor = Color.FromArgb(240, 240, 240);
+        btnVideoEditor.ForeColor = Color.FromArgb(50, 50, 50);
+        btnVideoEditor.Font = new Font("Segoe UI", 9F);
+        btnVideoEditor.Location = new Point(158, 270);
+        btnVideoEditor.Name = "btnVideoEditor";
+        btnVideoEditor.Size = new Size(135, 26);
+        btnVideoEditor.Text = "\uD83C\uDFAC \u0412\u0438\u0434\u0435\u043E\u0440\u0435\u0434\u0430\u043A\u0442\u043E\u0440";
+        btnVideoEditor.FlatAppearance.BorderColor = Color.FromArgb(200, 200, 200);
+        btnVideoEditor.FlatAppearance.BorderSize = 1;
+        btnVideoEditor.Cursor = Cursors.Hand;
+        btnVideoEditor.Click += btnVideoEditor_Click;
+
         // === lblStatus ===
-        lblStatus.Location = new Point(158, 275);
+        lblStatus.Location = new Point(15, 303);
         lblStatus.Name = "lblStatus";
-        lblStatus.Size = new Size(297, 20);
+        lblStatus.Size = new Size(440, 20);
         lblStatus.Text = "\u0413\u043E\u0442\u043E\u0432 \u043A \u0437\u0430\u043F\u0438\u0441\u0438";
         lblStatus.ForeColor = Color.Gray;
 
@@ -252,7 +267,7 @@ partial class MainForm
         // === MainForm ===
         AutoScaleDimensions = new SizeF(7F, 15F);
         AutoScaleMode = AutoScaleMode.Font;
-        ClientSize = new Size(470, 330);
+        ClientSize = new Size(470, 360);
         Controls.Add(cmbLanguage);
         Controls.Add(lblMonitor);
         Controls.Add(cmbMonitor);
@@ -274,6 +289,7 @@ partial class MainForm
         Controls.Add(btnBrowse);
         Controls.Add(btnRecord);
         Controls.Add(btnOpenFolder);
+        Controls.Add(btnVideoEditor);
         Controls.Add(lblStatus);
         Controls.Add(statusStrip);
         FormBorderStyle = FormBorderStyle.FixedSingle;
@@ -312,6 +328,7 @@ partial class MainForm
     private Button btnBrowse;
     private Button btnRecord;
     private Button btnOpenFolder;
+    private Button btnVideoEditor;
     private Label lblStatus;
     private StatusStrip statusStrip;
     private ToolStripStatusLabel tsslDuration;

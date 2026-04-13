@@ -8,11 +8,11 @@
 ; Требования: Inno Setup 6+ (https://jrsoftware.org/isinfo.php)
 
 #define MyAppName "Free Screen Recorder"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "ASTAR IT"
 #define MyAppURL "https://astar-it.com"
 #define MyAppExeName "FreeScreenRecorder.exe"
-#define MyAppDescription "Free screen recorder — alternative to Bandicam. No limits, no watermarks."
+#define MyAppDescription "Free screen recorder + basic editor (AVI/GIF) — Bandicam alternative. No limits, no watermarks."
 
 [Setup]
 AppId={{A5TAR-FREE-SCREEN-RECORDER-2026}

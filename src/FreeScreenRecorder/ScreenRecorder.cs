@@ -170,7 +170,13 @@ public sealed class ScreenRecorder : IDisposable
         return null;
     }
 
-    public void StartRecording(string filePath, int fps, int quality, Rectangle captureArea, int micDeviceIndex)
+    public void StartRecording(
+        string filePath,
+        int fps,
+        int quality,
+        Rectangle captureArea,
+        int micDeviceIndex,
+        Func<Rectangle>? dynamicCaptureAreaProvider = null)
     {
         if (_isRecording) return;
 
@@ -221,7 +227,8 @@ public sealed class ScreenRecorder : IDisposable
         if (audioFmt != null && micDeviceIndex >= 0)
             StartAudioCapture(micDeviceIndex, audioFmt);
 
-        _recordingThread = new Thread(() => RecordLoop(captureArea, _width, _height, fps, quality))
+        _recordingThread = new Thread(() =>
+            RecordLoop(captureArea, _width, _height, fps, quality, dynamicCaptureAreaProvider))
         {
             IsBackground = true,
             Priority = ThreadPriority.AboveNormal,
@@ -263,7 +270,13 @@ public sealed class ScreenRecorder : IDisposable
     /// Цикл захвата экрана.
     /// Кадры пишутся в temp-файл как [4 байта длина][JPEG данные].
     /// </summary>
-    private void RecordLoop(Rectangle captureArea, int width, int height, int fps, int quality)
+    private void RecordLoop(
+        Rectangle captureArea,
+        int width,
+        int height,
+        int fps,
+        int quality,
+        Func<Rectangle>? dynamicCaptureAreaProvider)
     {
         var frameInterval = TimeSpan.FromMilliseconds(1000.0 / fps);
         var sw = new Stopwatch();
@@ -283,15 +296,30 @@ public sealed class ScreenRecorder : IDisposable
 
             try
             {
+                Rectangle frameArea = captureArea;
+                if (dynamicCaptureAreaProvider != null)
+                {
+                    try
+                    {
+                        var dynamicArea = dynamicCaptureAreaProvider();
+                        if (dynamicArea.Width > 1 && dynamicArea.Height > 1)
+                            frameArea = dynamicArea;
+                    }
+                    catch
+                    {
+                        // ignore provider errors and use last known area
+                    }
+                }
+
                 using (var g = Graphics.FromImage(bitmap))
                 {
                     g.CopyFromScreen(
-                        captureArea.Left, captureArea.Top,
+                        frameArea.Left, frameArea.Top,
                         0, 0,
                         new Size(width, height),
                         CopyPixelOperation.SourceCopy);
 
-                    DrawCursorOnGraphics(g, captureArea.Left, captureArea.Top);
+                    DrawCursorOnGraphics(g, frameArea.Left, frameArea.Top);
                 }
 
                 ms.SetLength(0);

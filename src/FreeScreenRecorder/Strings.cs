@@ -21,11 +21,13 @@ public static class Strings
     // Combo items
     public static string FullScreen => IsEnglish ? "Full screen" : "Весь экран";
     public static string ScreenRegion => IsEnglish ? "Screen region" : "Область экрана";
+    public static string ApplicationWindow => IsEnglish ? "Application window" : "Окно программы";
     public static string AllMonitors => IsEnglish ? "All monitors" : "Все мониторы";
     public static string PrimaryTag => IsEnglish ? "(primary)" : "(основной)";
 
     // Buttons
     public static string SelectRegion => IsEnglish ? "Select" : "Выбрать";
+    public static string SelectWindow => IsEnglish ? "Select window" : "Выбрать окно";
     public static string StartRecording => IsEnglish
         ? "\u25CF  START RECORDING  (F9)"
         : "\u25CF  \u041D\u0410\u0427\u0410\u0422\u042C \u0417\u0410\u041F\u0418\u0421\u042C  (F9)";
@@ -38,6 +40,7 @@ public static class Strings
     public static string TestMic => IsEnglish ? "Test" : "Тест";
     public static string Testing => IsEnglish ? "Testing..." : "Тест...";
     public static string OpenFolder => IsEnglish ? "\uD83D\uDCC2 Open folder" : "\uD83D\uDCC2 Открыть папку";
+    public static string VideoEditor => IsEnglish ? "\uD83C\uDFAC Video editor" : "\uD83C\uDFAC Видеоредактор";
 
     // Status
     public static string Ready => IsEnglish ? "Ready to record" : "Готов к записи";
@@ -56,6 +59,9 @@ public static class Strings
     public static string NoRegionWarning => IsEnglish
         ? "Please select a recording region first."
         : "Сначала выберите область записи.";
+    public static string NoWindowWarning => IsEnglish
+        ? "Please select an application window first."
+        : "Сначала выберите окно программы.";
 
     // Dialogs
     public static string SelectFolderDesc => IsEnglish
@@ -69,6 +75,7 @@ public static class Strings
 
     // Region info
     public static string NoRegionSelected => IsEnglish ? "not selected" : "не выбрана";
+    public static string NoWindowSelected => IsEnglish ? "window not selected" : "окно не выбрано";
 
     // Mic test
     public static string MicTestTitle => IsEnglish ? "Microphone Test" : "Тест микрофона";
@@ -109,6 +116,7 @@ public static class Strings
     public static string AllMonitorsFormat(int w, int h) => $"{AllMonitors}: {w}x{h}";
 
     public static string RegionInfoFormat(int w, int h) => $"{w} x {h}";
+    public static string WindowInfoFormat(string title, int w, int h) => $"{title} ({w}x{h})";
 
     public static string FormatSize(long bytes)
     {
