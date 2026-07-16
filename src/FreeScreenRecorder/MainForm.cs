@@ -291,6 +291,7 @@ public partial class MainForm : Form
 
             btnRecord.Text = Strings.StopRecording;
             btnRecord.BackColor = Color.FromArgb(220, 53, 69);
+            btnRecord.Enabled = true;
             SetControlsEnabled(false);
 
             lblStatus.Text = $"{Strings.Recording} {Path.GetFileName(_currentFile)}";
@@ -335,8 +336,6 @@ public partial class MainForm : Form
             var recorder = _recorder;
             await Task.Run(() => recorder?.MergeToAvi());
 
-            SetControlsEnabled(true);
-
             // Формируем статус
             var sb = new StringBuilder();
             if (_currentFile != null && File.Exists(_currentFile))
@@ -377,12 +376,20 @@ public partial class MainForm : Form
         {
             _recorder?.Dispose();
             _recorder = null;
+
+            // Важно: после склейки всегда возвращаем кнопку записи,
+            // иначе следующую запись запустить нельзя.
+            btnRecord.Text = Strings.StartRecording;
+            btnRecord.BackColor = Color.FromArgb(40, 167, 69);
+            btnRecord.Enabled = true;
+            SetControlsEnabled(true);
         }
     }
 
     private void SetControlsEnabled(bool enabled)
     {
         cmbLanguage.Enabled = true; // всегда доступно
+        // btnRecord управляется отдельно (активна во время записи для Stop)
         cmbMonitor.Enabled = enabled && cmbMode.SelectedIndex == 0;
         cmbMode.Enabled = enabled;
         btnSelectRegion.Enabled = enabled && (cmbMode.SelectedIndex == 1 || cmbMode.SelectedIndex == 2);
@@ -393,6 +400,7 @@ public partial class MainForm : Form
         btnTestMic.Enabled = enabled;
         txtOutputFolder.Enabled = enabled;
         btnBrowse.Enabled = enabled;
+        btnOpenFolder.Enabled = enabled;
         btnVideoEditor.Enabled = enabled;
     }
 
